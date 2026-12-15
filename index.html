@@ -304,6 +304,9 @@
     .details-body { padding: 0 14px 14px; }
     .manage-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
     .manage-row .small-btn { padding: 8px 10px; }
+    .manage-row select { flex: 0 0 112px; width: 112px; padding: 8px; }
+    .sort-icon { flex: 0 0 28px; text-align: center; font-size: 20px; }
+    .sort-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .manage-title { font-size: 13px; color: var(--sub); margin: 12px 2px 6px; }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
     .form-grid .full { grid-column: 1 / -1; }
@@ -758,7 +761,7 @@
     // =====================================================================
     // 4. 畫面切換
     // =====================================================================
-    const ui = { view: "home", month: monthOf(today()), search: "", openSections: {} };
+    const ui = { view: "home", month: monthOf(today()), search: "", openSections: {}, manageMode: {} };
     const rep = { type: "expense", range: "month", dim: "category" };
 
     function show(view) {
@@ -1620,6 +1623,33 @@
       return row;
     }
 
+    // 在 list 裡把 item 往上（dir=-1）或往下（dir=1）移一格，只跟 same() 成立的鄰居交換
+    function moveItem(list, item, dir, same) {
+      const i = list.indexOf(item);
+      let j = i + dir;
+      while (j >= 0 && j < list.length && !same(list[j])) j += dir;
+      if (j < 0 || j >= list.length) return false;
+      list[i] = list[j];
+      list[j] = item;
+      return true;
+    }
+
+    // 排序模式的一列：圖示、名稱、（換大類）、上移、下移
+    function sortRow(item, opts) {
+      const up = el("button", { class: "small-btn outline", "aria-label": "往上移", onclick: () => { if (moveItem(opts.list(), item, -1, opts.same)) { opts.save(); renderSettings(); } } }, "↑");
+      const down = el("button", { class: "small-btn outline", "aria-label": "往下移", onclick: () => { if (moveItem(opts.list(), item, 1, opts.same)) { opts.save(); renderSettings(); } } }, "↓");
+      return el("div", { class: "manage-row" },
+        item.icon ? el("span", { class: "sort-icon" }, item.icon) : null,
+        el("span", { class: "sort-name" }, item.name),
+        opts.extra || null, up, down);
+    }
+
+    // 「編輯」和「排序」兩種模式切換
+    function modeSeg(key) {
+      return seg([["edit", "改名／刪除"], ["sort", key === "cat" ? "換大類／排序" : "排序"]],
+        ui.manageMode[key] || "edit", (v) => { ui.manageMode[key] = v; renderSettings(); });
+    }
+
     function categoryOptions(type, selected) {
       const sel = el("select", {});
       if (type === "expense") {
@@ -1792,17 +1822,33 @@
       body.append(section("recurring", "🔁 固定收支", recurringSection()));
 
       // ---- 分類管理 ----
-      const catBody = el("div", {});
+      const catBody = el("div", {}, modeSeg("cat"));
+      const catSorting = ui.manageMode.cat === "sort";
       const catOpts = (c) => ({
         icon: true, save: saveCategories, list: () => categories, used: () => countUsed("category", c.id),
         remove: () => { categories = categories.filter((x) => x.id !== c.id); saveCategories(); }
       });
+      const catSortOpts = (c) => ({
+        list: () => categories, save: saveCategories,
+        same: (x) => x.type === c.type && x.group === c.group,
+        extra: c.type === "expense" ? selectOf(GROUPS.map((g) => [g, groupIcons[g] + " " + g]), c.group, (g) => {
+          // 換到別的大類：排到那個大類的最後面
+          c.group = g;
+          categories.splice(categories.indexOf(c), 1);
+          categories.push(c);
+          saveCategories();
+          toast("「" + c.name + "」移到 " + g);
+          renderSettings();
+        }) : null
+      });
+      const catRow = (c) => catSorting ? sortRow(c, catSortOpts(c)) : manageRow(c, catOpts(c));
+      if (catSorting) catBody.append(el("p", { class: "hint" }, "用 ↑ ↓ 調整記帳畫面上的順序；選單可以把分類換到別的大類。"));
       for (const g of GROUPS) {
         catBody.append(el("div", { class: "manage-title" }, groupIcons[g] + " " + g));
-        categories.filter((c) => c.type === "expense" && c.group === g).forEach((c) => catBody.append(manageRow(c, catOpts(c))));
+        categories.filter((c) => c.type === "expense" && c.group === g).forEach((c) => catBody.append(catRow(c)));
       }
       catBody.append(el("div", { class: "manage-title" }, "💰 收入"));
-      categories.filter((c) => c.type === "income").forEach((c) => catBody.append(manageRow(c, catOpts(c))));
+      categories.filter((c) => c.type === "income").forEach((c) => catBody.append(catRow(c)));
       const missing = defaultCategories.filter((d) => !categories.some((c) => c.id === d.id));
       if (missing.length) {
         catBody.append(el("button", {
@@ -1810,11 +1856,16 @@
           onclick: () => { categories.push(...missing.map((m) => Object.assign({}, m))); saveCategories(); toast("已加回 " + missing.length + " 個預設分類"); renderSettings(); }
         }, "把刪掉的 " + missing.length + " 個預設分類加回來"));
       }
-      body.append(section("categories", "🗂️ 分類管理（改名、換圖示、刪除）", catBody));
+      body.append(section("categories", "🗂️ 分類管理", catBody));
 
       // ---- 付款方式管理 ----
-      const payBody = el("div", {});
+      const payBody = el("div", {}, modeSeg("pay"));
+      const paySorting = ui.manageMode.pay === "sort";
       for (const p of payments) {
+        if (paySorting) {
+          payBody.append(sortRow(p, { list: () => payments, save: savePayments, same: () => true }));
+          continue;
+        }
         payBody.append(manageRow(p, {
           icon: true, save: savePayments, list: () => payments, used: () => countUsed("payment", p.id),
           remove: () => { payments = payments.filter((x) => x.id !== p.id); savePayments(); }
