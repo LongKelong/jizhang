@@ -307,6 +307,8 @@
     .form-grid label { font-size: 12px; color: var(--sub); display: flex; flex-direction: column; gap: 3px; }
     .rec-line { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
     .rec-line:first-child { border-top: none; }
+    .rec-line.editing-line { background: var(--accent-soft); border-radius: 12px; padding: 8px; }
+    .rec-line .small-btn { padding: 7px 10px; }
     .rec-line .main { flex: 1; min-width: 0; }
     .rec-line small { display: block; color: var(--sub); font-size: 12px; }
     .confirm-box { background: var(--expense-soft); border-radius: 12px; padding: 12px; margin-top: 10px; }
@@ -319,6 +321,11 @@
       font-size: 14px; transition: all .25s; max-width: 86%; text-align: center;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast.has-action.show { pointer-events: auto; }
+    .toast-btn {
+      border: none; background: none; color: var(--bg); font-weight: 700; text-decoration: underline;
+      padding: 2px 2px 2px 12px; font-size: 14px;
+    }
   </style>
 </head>
 <body>
@@ -515,14 +522,25 @@
     let lastId = 0;
     function newId() { lastId = Math.max(Date.now(), lastId + 1); return lastId; }
 
-    // 底部的小提示
+    // 底部的小提示。可以帶一個按鈕，例如 toast("已刪除", { text: "復原", fn: ... })
     let toastTimer;
-    function toast(msg) {
+    function toast(msg, action, ms) {
       const t = $("#toast");
       t.textContent = msg;
+      t.classList.toggle("has-action", !!action);
+      if (action) {
+        t.append(el("button", {
+          class: "toast-btn",
+          onclick: () => { t.classList.remove("show"); action.fn(); }
+        }, action.text));
+      }
       t.classList.add("show");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+      toastTimer = setTimeout(() => t.classList.remove("show"), ms || (action ? 5000 : 2200));
+    }
+    // 刪除後給 5 秒可以「復原」
+    function undoToast(msg, restore) {
+      toast(msg, { text: "復原", fn: () => { restore(); toast("已復原"); renderAll(); } });
     }
 
     // 按兩下才執行（用在刪除）：第一下變紅色提示，4 秒內再按一下才真的做
@@ -651,23 +669,80 @@
     // =====================================================================
     // 3. 固定收支：每個月自動幫你記（例如房租、訂閱、薪水）
     // =====================================================================
+    // 每一筆固定收支長這樣：
+    // { id, type, category, payment, to, name, amount,
+    //   freq: "week" | "month" | "year", weekday (0=週日), month (1~12), day (1~31),
+    //   start: 從哪天開始 "2026-12-01", lastDate: 最後一次自動記的日期 }
+    function normalizeRecurring(list) {
+      for (const rc of list) {
+        if (!rc.freq) rc.freq = "month";
+        if (!rc.day) rc.day = 1;
+        if (rc.weekday === undefined) rc.weekday = 1;
+        if (!rc.month) rc.month = 1;
+        if (!rc.to) rc.to = "";
+        if (!rc.start) rc.start = today();
+        if (rc.start.length === 7) rc.start += "-01";          // 舊版只存月份
+        if ("last" in rc) {                                    // 舊版存「最後記到哪個月」
+          if (rc.last && !rc.lastDate) rc.lastDate = rc.last + "-" + pad(Math.min(rc.day, daysInMonth(rc.last)));
+          delete rc.last;
+        }
+        if (!rc.lastDate) rc.lastDate = null;
+      }
+      return list;
+    }
+    normalizeRecurring(recurring);
+
+    function freqText(rc) {
+      if (rc.freq === "week") return "每週" + WEEK[rc.weekday];
+      if (rc.freq === "year") return "每年 " + rc.month + "/" + rc.day;
+      return "每月 " + rc.day + " 號";
+    }
+
+    // 從 from 這天（含）開始，下一次該記帳的日期。沒有 31 號的月份就記在月底
+    function firstOccurrence(rc, from) {
+      if (rc.freq === "week") {
+        return addDays(from, (rc.weekday - parseDate(from).getDay() + 7) % 7);
+      }
+      if (rc.freq === "year") {
+        for (let y = Number(from.slice(0, 4)); ; y++) {
+          const mk = y + "-" + pad(rc.month);
+          const d = mk + "-" + pad(Math.min(rc.day, daysInMonth(mk)));
+          if (d >= from) return d;
+        }
+      }
+      for (let m = monthOf(from); ; m = addMonths(m, 1)) {
+        const d = m + "-" + pad(Math.min(rc.day, daysInMonth(m)));
+        if (d >= from) return d;
+      }
+    }
+    // 記過 last 這天之後，下一個「週期」從哪天開始（同一週／月／年不會記兩次，就算中途改了日期）
+    function nextPeriodStart(rc, last) {
+      if (rc.freq === "week") return addDays(last, 7 - parseDate(last).getDay());
+      if (rc.freq === "year") return (Number(last.slice(0, 4)) + 1) + "-01-01";
+      return addMonths(monthOf(last), 1) + "-01";
+    }
+
     function applyRecurring() {
       const t = today();
-      const nowMonth = monthOf(t);
       let added = 0;
       for (const rc of recurring) {
-        let m = rc.last ? addMonths(rc.last, 1) : rc.start;
-        while (m <= nowMonth) {
-          const day = Math.min(rc.day, daysInMonth(m));
-          const date = m + "-" + pad(day);
-          if (date > t) break;                 // 還沒到那一天
+        let from = rc.start;
+        if (rc.lastDate) {
+          const n = nextPeriodStart(rc, rc.lastDate);
+          if (n > from) from = n;
+        }
+        let date = firstOccurrence(rc, from);
+        let guard = 0;
+        while (date <= t && guard++ < 2000) {
+          const isTransfer = rc.type === "transfer";
           records.push({
-            id: newId(), type: rc.type, category: rc.category, payment: rc.payment, tag: "",
+            id: newId(), type: rc.type, category: isTransfer ? "" : rc.category, payment: rc.payment,
+            to: isTransfer ? rc.to : "", tag: "",
             name: rc.name, amount: rc.amount, date: date, note: "", recurring: rc.id
           });
-          rc.last = m;
+          rc.lastDate = date;
           added++;
-          m = addMonths(m, 1);
+          date = firstOccurrence(rc, nextPeriodStart(rc, date));
         }
       }
       if (added) {
@@ -1524,68 +1599,158 @@
 
     let importData = null;    // 選好的備份檔，等待確認
 
+    // ---------- 固定收支：新增／修改的表單 ----------
+    function newRecForm() {
+      const now = new Date();
+      return {
+        id: null, type: "expense", category: "rent",
+        payment: payments[0] ? payments[0].id : "", to: payments[1] ? payments[1].id : "",
+        name: "", amount: "", freq: "month",
+        weekday: now.getDay(), month: now.getMonth() + 1, day: now.getDate(), start: today()
+      };
+    }
+    let recForm = null;       // 表單正在填的內容（切換選項重畫時不會不見）
+
+    function selectOf(options, value, onPick) {
+      return el("select", { onchange: (e) => onPick(e.target.value) },
+        options.map(([v, text]) => el("option", { value: v, selected: String(v) === String(value) }, text)));
+    }
+
+    function recurringSection() {
+      if (!recForm) recForm = newRecForm();
+      const rf = recForm;
+      const wrap = el("div", {});
+
+      // 已經設定的
+      if (!recurring.length) wrap.append(el("p", { class: "hint" }, "還沒有固定收支。像房租、訂閱、薪水這種固定會有的，加進來就會自動記帳。"));
+      for (const rc of recurring) {
+        const isTransfer = rc.type === "transfer";
+        const c = findCategory(rc.category);
+        const subs = [freqText(rc)];
+        if (isTransfer) subs.push(findPayment(rc.payment).name + " → " + findPayment(rc.to).name);
+        else subs.push(c.name, findPayment(rc.payment).name);
+        const del = el("button", { class: "small-btn danger" }, "刪除");
+        del.addEventListener("click", () => twoTap(del, "確定？", () => {
+          const i = recurring.indexOf(rc);
+          recurring.splice(i, 1);
+          store("recurring", recurring);
+          if (recForm && recForm.id === rc.id) recForm = null;
+          renderSettings();
+          undoToast("已刪除固定收支", () => {
+            recurring.splice(Math.min(i, recurring.length), 0, rc);
+            store("recurring", recurring);
+          });
+        }));
+        const sign = isTransfer ? "" : rc.type === "income" ? "+" : "-";
+        wrap.append(el("div", { class: "rec-line" + (rf.id === rc.id ? " editing-line" : "") },
+          el("span", { class: "rec-icon" }, isTransfer ? "🔁" : c.icon),
+          el("div", { class: "main" },
+            el("div", {}, (rc.name || (isTransfer ? "轉帳" : c.name)) + "　", el("span", { class: rc.type }, sign + "$" + money(rc.amount))),
+            el("small", {}, subs.join("・"))),
+          el("button", {
+            class: "small-btn outline",
+            onclick: () => {
+              recForm = Object.assign(newRecForm(), {
+                id: rc.id, type: rc.type, category: rc.category, payment: rc.payment, to: rc.to,
+                name: rc.name, amount: String(rc.amount), freq: rc.freq,
+                weekday: rc.weekday, month: rc.month, day: rc.day, start: rc.start
+              });
+              renderSettings();
+              const f = $("#recFormTitle");
+              if (f) f.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          }, "修改"),
+          del));
+      }
+
+      // 表單
+      const isTransfer = rf.type === "transfer";
+      const typeSel = selectOf([["expense", "支出"], ["income", "收入"]], rf.type, (v) => {
+        rf.type = v;
+        rf.category = v === "income" ? "salary" : "rent";
+        renderSettings();
+      });
+      let second;
+      if (isTransfer) {
+        second = el("label", {}, "轉到", selectOf(payments.map((p) => [p.id, p.icon + " " + p.name]), rf.to, (v) => { rf.to = v; }));
+      } else {
+        const cs = categoryOptions(rf.type, rf.category);
+        cs.addEventListener("change", () => { rf.category = cs.value; });
+        rf.category = cs.value;
+        second = el("label", {}, "分類", cs);
+      }
+      const nameIn = el("input", { placeholder: "例如：房租", maxlength: "30", value: rf.name, oninput: (e) => { rf.name = e.target.value; } });
+      const amountIn = el("input", { type: "number", inputmode: "decimal", min: "0", placeholder: "金額", value: rf.amount, oninput: (e) => { rf.amount = e.target.value; } });
+      const freqSel = selectOf([["week", "每週"], ["month", "每月"], ["year", "每年"]], rf.freq, (v) => { rf.freq = v; renderSettings(); });
+      const days = Array.from({ length: 31 }, (_, i) => [i + 1, (i + 1) + " 號"]);
+      const when = [];
+      if (rf.freq === "week") {
+        when.push(el("label", {}, "星期幾", selectOf(WEEK.map((w, i) => [i, "星期" + w]), rf.weekday, (v) => { rf.weekday = Number(v); })));
+      } else if (rf.freq === "year") {
+        when.push(el("label", {}, "幾月", selectOf(Array.from({ length: 12 }, (_, i) => [i + 1, (i + 1) + " 月"]), rf.month, (v) => { rf.month = Number(v); })));
+        when.push(el("label", {}, "幾號", selectOf(days, rf.day, (v) => { rf.day = Number(v); })));
+      } else {
+        when.push(el("label", {}, "每月幾號", selectOf(days, rf.day, (v) => { rf.day = Number(v); })));
+      }
+      const startIn = el("input", { type: "date", value: rf.start, onchange: (e) => { if (e.target.value) rf.start = e.target.value; } });
+      const payText = isTransfer ? "從哪個帳戶" : rf.type === "income" ? "存入哪裡" : "付款方式";
+      const paySel = selectOf(payments.map((p) => [p.id, p.icon + " " + p.name]), rf.payment, (v) => { rf.payment = v; });
+      rf.payment = paySel.value;
+
+      const saveBtn = el("button", { class: "small-btn wide-btn", onclick: saveRecForm }, rf.id ? "儲存修改" : "加入固定收支");
+      const buttons = rf.id
+        ? el("div", { class: "btn-row full" }, saveBtn,
+            el("button", { class: "small-btn outline wide-btn", onclick: () => { recForm = null; renderSettings(); } }, "取消"))
+        : el("div", { class: "full" }, saveBtn);
+
+      wrap.append(
+        el("div", { class: "manage-title", id: "recFormTitle" }, rf.id ? "✏️ 修改這筆固定收支" : "新增"),
+        el("div", { class: "form-grid" },
+          el("label", {}, "類型", typeSel), second,
+          el("label", {}, "名稱", nameIn), el("label", {}, "金額", amountIn),
+          el("label", {}, "多久一次", freqSel), when,
+          el("label", { class: rf.freq === "year" ? "full" : "" }, "從哪天開始", startIn),
+          el("label", { class: "full" }, payText, paySel),
+          buttons),
+        el("p", { class: "hint" }, rf.id
+          ? "修改只會影響之後自動記的紀錄，已經記好的不會變。"
+          : "如果那個月沒有 31 號，會記在月底。刪除固定收支不會刪掉已經記好的紀錄。"));
+      return wrap;
+    }
+
+    function saveRecForm() {
+      const rf = recForm;
+      const amount = Math.round(Number(rf.amount) * 100) / 100;
+      if (!(amount > 0)) { toast("請輸入金額"); return; }
+      if (rf.type === "transfer") {
+        if (!rf.payment || !rf.to || rf.payment === rf.to) { toast("請選兩個不同的帳戶"); return; }
+      } else if (!categories.some((c) => c.id === rf.category)) { toast("請選分類"); return; }
+      const data = {
+        type: rf.type, category: rf.type === "transfer" ? "" : rf.category, payment: rf.payment,
+        to: rf.type === "transfer" ? rf.to : "", name: rf.name.trim(), amount: amount,
+        freq: rf.freq, weekday: rf.weekday, month: rf.month, day: rf.day, start: rf.start || today()
+      };
+      if (rf.id) {
+        const rc = recurring.find((x) => x.id === rf.id);
+        if (rc) Object.assign(rc, data);
+      } else {
+        recurring.push(Object.assign({ id: "r" + Date.now(), lastDate: null }, data));
+      }
+      store("recurring", recurring);
+      const added = applyRecurring();
+      const what = rf.id ? "已儲存修改" : "已加入";
+      toast(added ? what + "，並補記了 " + added + " 筆" : what + "，到了那一天會自動記帳");
+      recForm = null;
+      renderSettings();
+    }
+
     function renderSettings() {
       const body = $("#settingsBody");
       body.innerHTML = "";
       body.append(el("div", { class: "topbar" }, el("span", { class: "month-label" }, "設定")));
 
       // ---- 固定收支 ----
-      const recList = el("div", {});
-      if (!recurring.length) recList.append(el("p", { class: "hint" }, "還沒有固定收支。像房租、訂閱、薪水這種每個月都有的，加進來就會自動記帳。"));
-      for (const rc of recurring) {
-        const c = findCategory(rc.category);
-        const del = el("button", { class: "small-btn danger" }, "刪除");
-        del.addEventListener("click", () => twoTap(del, "確定？", () => {
-          recurring = recurring.filter((x) => x.id !== rc.id);
-          store("recurring", recurring);
-          renderSettings();
-        }));
-        recList.append(el("div", { class: "rec-line" },
-          el("span", { class: "rec-icon" }, c.icon),
-          el("div", { class: "main" },
-            el("div", {}, (rc.name || c.name) + "　", el("span", { class: rc.type }, (rc.type === "income" ? "+" : "-") + "$" + money(rc.amount))),
-            el("small", {}, "每月 " + rc.day + " 號・" + c.name + "・" + findPayment(rc.payment).name)),
-          del));
-      }
-      const fType = el("select", {}, el("option", { value: "expense" }, "支出"), el("option", { value: "income" }, "收入"));
-      let fCat = categoryOptions("expense", "rent");
-      const catLabel = el("label", {}, "分類", fCat);
-      fType.addEventListener("change", () => {
-        const n = categoryOptions(fType.value, fType.value === "income" ? "salary" : "rent");
-        fCat.replaceWith(n);
-        fCat = n;
-      });
-      const fPay = el("select", {}, payments.map((p) => el("option", { value: p.id }, p.icon + " " + p.name)));
-      const fName = el("input", { placeholder: "例如：房租", maxlength: "30" });
-      const fAmount = el("input", { type: "number", inputmode: "decimal", min: "0", placeholder: "金額" });
-      const fDay = el("select", {}, Array.from({ length: 31 }, (_, i) => el("option", { value: i + 1, selected: i + 1 === new Date().getDate() }, (i + 1) + " 號")));
-      const fStart = el("input", { type: "month", value: monthOf(today()) });
-      const addBtn = el("button", {
-        class: "small-btn wide-btn full",
-        onclick: () => {
-          const amount = Math.round(Number(fAmount.value) * 100) / 100;
-          if (!(amount > 0)) { toast("請輸入金額"); fAmount.focus(); return; }
-          if (!fCat.value) { toast("請選分類"); return; }
-          recurring.push({
-            id: "r" + Date.now(), type: fType.value, category: fCat.value, payment: fPay.value,
-            name: fName.value.trim(), amount: amount, day: Number(fDay.value),
-            start: /^\d{4}-\d{2}$/.test(fStart.value) ? fStart.value : monthOf(today()), last: null
-          });
-          store("recurring", recurring);
-          const added = applyRecurring();
-          toast(added ? "已加入，並補記了 " + added + " 筆" : "已加入，到了那一天會自動記帳");
-          renderSettings();
-        }
-      }, "加入固定收支");
-      body.append(section("recurring", "🔁 固定收支", recList,
-        el("div", { class: "manage-title" }, "新增"),
-        el("div", { class: "form-grid" },
-          el("label", {}, "類型", fType), catLabel,
-          el("label", {}, "名稱", fName), el("label", {}, "金額", fAmount),
-          el("label", {}, "每月幾號", fDay), el("label", {}, "從哪個月開始", fStart),
-          el("label", { class: "full" }, "付款方式", fPay),
-          addBtn),
-        el("p", { class: "hint" }, "如果那個月沒有 31 號，會記在月底。刪除固定收支不會刪掉已經記好的紀錄。")));
+      body.append(section("recurring", "🔁 固定收支", recurringSection()));
 
       // ---- 分類管理 ----
       const catBody = el("div", {});
@@ -1724,7 +1889,8 @@
       if (Array.isArray(d.payments)) payments = d.payments;
       if (Array.isArray(d.tags)) tags = d.tags;
       if (d.budget && typeof d.budget === "object") budget = Object.assign({ total: 0, groups: {} }, d.budget);
-      if (Array.isArray(d.recurring)) recurring = d.recurring;
+      if (Array.isArray(d.recurring)) recurring = normalizeRecurring(d.recurring);
+      recForm = null;
       saveRecords(); saveCategories(); savePayments(); saveTags();
       store("budget", budget);
       store("recurring", recurring);
