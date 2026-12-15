@@ -148,7 +148,16 @@
     .chip.selected { border-color: var(--accent); background: var(--accent-soft); }
     .chip.add { border-style: dashed; color: var(--sub); }
     .chip:disabled { opacity: .35; cursor: default; }
-    .chip.editing, .cat.editing { border-style: dashed; border-color: var(--expense); color: var(--expense); }
+    .chip.editing, .cat.editing { border-style: dashed; border-color: var(--accent); color: var(--accent); }
+    .chip.editing.selected, .cat.editing.selected { border-style: solid; background: var(--accent-soft); }
+    .item-edit {
+      flex-basis: 100%; grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      background: var(--chip); border-radius: 12px; padding: 10px; margin: 4px 0 6px;
+    }
+    .item-edit input:not(.icon-input) { flex: 1 1 120px; }
+    .item-edit select { flex: 1 1 100%; }
+    .item-edit .btn-row { flex-basis: 100%; margin: 2px 0 0; }
+    .edit-hint { font-size: 13px; color: var(--sub); margin: 0 0 6px; }
     .armed { background: var(--expense) !important; border-color: var(--expense) !important; color: var(--on-accent) !important; }
 
     .small-btn {
@@ -1298,6 +1307,33 @@
     const sheet = $("#sheet");
     let entry = null;                                  // 正在編輯的這一筆
     const editMode = { cat: false, pay: false, tag: false };
+    const editingId = { cat: null, pay: null, tag: null };      // 編輯模式下，正在改哪一個
+
+    // 編輯框：改圖示、改名字（分類可以換大類），也可以刪除
+    function itemEditor(item, opts) {
+      const icon = opts.icon ? el("input", { class: "icon-input", value: item.icon || "", maxlength: "4", "aria-label": "圖示" }) : null;
+      const name = el("input", { value: item.name, maxlength: String(opts.max || 12), "aria-label": "名稱" });
+      let group = item.group;
+      const groupSel = opts.groups ? selectOf(GROUPS.map((g) => [g, "大類：" + groupIcons[g] + " " + g]), item.group, (v) => { group = v; }) : null;
+      const used = opts.used();
+      const del = el("button", { class: "small-btn danger" }, "刪除");
+      del.addEventListener("click", () => twoTap(del, used ? "確定？" + used + "筆在用" : "確定？", opts.remove));
+      const save = () => {
+        const v = name.value.trim();
+        if (!v) { name.focus(); return; }
+        item.name = v;
+        if (icon) item.icon = icon.value.trim() || item.icon;
+        if (groupSel && group && group !== item.group) { item.group = group; if (opts.moved) opts.moved(group); }
+        opts.save();
+        toast("已更新「" + v + "」" + (used ? "，" + used + " 筆紀錄也一起更新" : ""));
+        opts.close();
+      };
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+      return el("div", { class: "item-edit" }, icon, name, groupSel,
+        el("div", { class: "btn-row" },
+          el("button", { class: "small-btn", onclick: save }, "儲存"), del,
+          el("button", { class: "small-btn outline", onclick: opts.close }, "取消")));
+    }
 
     // 首頁「現在有多少錢」：可以切換扣不扣卡費
     let netMode = load("netMode", "net");
@@ -1336,6 +1372,7 @@
 
     function openEntry(rec) {
       editMode.cat = editMode.pay = editMode.tag = false;
+      editingId.cat = editingId.pay = editingId.tag = null;
       ["editCat", "editPay", "editTag"].forEach((id) => { $("#" + id).textContent = "編輯"; });
       ["newCat", "newPay", "newTag"].forEach((id) => $("#" + id).classList.remove("open"));
 
@@ -1476,19 +1513,11 @@
         const btn = el("button", {
           class: "cat" + (c.id === entry.category ? " selected" : "") + (editMode.cat ? " editing" : "")
         }, el("span", { class: "icon" }, c.icon), c.name);
+        if (editMode.cat && editingId.cat === c.id) btn.classList.add("selected");
         btn.addEventListener("click", () => {
           if (editMode.cat) {
-            const used = countUsed("category", c.id);
-            twoTap(btn, used ? "刪除？(" + used + "筆)" : "刪除？", () => {
-              categories = categories.filter((x) => x.id !== c.id);
-              saveCategories();
-              if (entry.category === c.id) {
-                const first = firstCategory(entry.type, entry.group);
-                entry.category = first ? first.id : "";
-              }
-              renderCategories();
-              renderAmount();
-            });
+            editingId.cat = editingId.cat === c.id ? null : c.id;
+            renderCategories();
             return;
           }
           entry.category = c.id;
@@ -1504,7 +1533,30 @@
           if ($("#newCat").classList.contains("open")) $("#newCatName").focus();
         }
       }, el("span", { class: "icon" }, "＋"), "新增"));
+      if (editMode.cat) area.append(el("p", { class: "edit-hint" }, "點一下分類，可以改名字、換圖示、換大類或刪除"));
       area.append(grid);
+      const ec = editMode.cat && shown.find((c) => c.id === editingId.cat);
+      if (ec) {
+        area.append(itemEditor(ec, {
+          icon: true, max: 8, groups: ec.type === "expense", used: () => countUsed("category", ec.id),
+          save: () => { saveCategories(); renderAmount(); },
+          moved: (g) => { if (entry.category === ec.id) entry.group = g; },
+          close: () => { editingId.cat = null; renderCategories(); },
+          remove: () => {
+            const i = categories.indexOf(ec);
+            categories = categories.filter((x) => x.id !== ec.id);
+            saveCategories();
+            if (entry.category === ec.id) {
+              const first = firstCategory(entry.type, entry.group);
+              entry.category = first ? first.id : "";
+            }
+            editingId.cat = null;
+            renderCategories();
+            renderAmount();
+            undoToast("已刪除「" + ec.name + "」", () => { categories.splice(Math.min(i, categories.length), 0, ec); saveCategories(); if (entry) { renderCategories(); renderAmount(); } });
+          }
+        }));
+      }
     }
 
     $("#newCatSave").addEventListener("click", () => {
@@ -1530,17 +1582,11 @@
         const btn = el("button", {
           class: "chip" + (p.id === entry.payment ? " selected" : "") + (editMode.pay ? " editing" : "")
         }, p.icon + " " + p.name);
+        if (editMode.pay && editingId.pay === p.id) btn.classList.add("selected");
         btn.addEventListener("click", () => {
           if (editMode.pay) {
-            const used = countUsed("payment", p.id);
-            twoTap(btn, used ? "刪除？(" + used + "筆在用)" : "刪除？", () => {
-              payments = payments.filter((x) => x.id !== p.id);
-              savePayments();
-              if (entry.payment === p.id) entry.payment = payments[0] ? payments[0].id : "";
-              if (entry.to === p.id) entry.to = "";
-              renderPayments();
-              renderAmount();
-            });
+            editingId.pay = editingId.pay === p.id ? null : p.id;
+            renderPayments();
             return;
           }
           entry.payment = p.id;
@@ -1557,6 +1603,26 @@
           if ($("#newPay").classList.contains("open")) $("#newPayName").focus();
         }
       }, "＋ 新增付款方式"));
+      const ep = editMode.pay && payments.find((p) => p.id === editingId.pay);
+      if (ep) {
+        row.append(itemEditor(ep, {
+          icon: true, max: 16, used: () => countUsed("payment", ep.id),
+          save: () => { savePayments(); renderTo(); renderAmount(); },
+          close: () => { editingId.pay = null; renderPayments(); },
+          remove: () => {
+            const i = payments.indexOf(ep);
+            payments = payments.filter((x) => x.id !== ep.id);
+            savePayments();
+            if (entry.payment === ep.id) entry.payment = payments[0] ? payments[0].id : "";
+            if (entry.to === ep.id) entry.to = "";
+            editingId.pay = null;
+            renderPayments();
+            renderAmount();
+            undoToast("已刪除「" + ep.name + "」", () => { payments.splice(Math.min(i, payments.length), 0, ep); savePayments(); if (entry) renderPayments(); });
+          }
+        }));
+      }
+      if (editMode.pay) row.prepend(el("p", { class: "edit-hint", style: "flex-basis:100%" }, "點一下付款方式，可以改名字、換圖示或刪除"));
     }
 
     // 轉帳：轉到哪個帳戶
@@ -1597,16 +1663,11 @@
         const btn = el("button", {
           class: "chip" + (t.id === entry.tag ? " selected" : "") + (editMode.tag ? " editing" : "")
         }, "🏷️ " + t.name);
+        if (editMode.tag && editingId.tag === t.id) btn.classList.add("selected");
         btn.addEventListener("click", () => {
           if (editMode.tag) {
-            const used = countUsed("tag", t.id);
-            twoTap(btn, used ? "刪除？(" + used + "筆在用)" : "刪除？", () => {
-              tags = tags.filter((x) => x.id !== t.id);
-              saveTags();
-              if (entry.tag === t.id) entry.tag = "";
-              if (currentTag === t.id) setCurrentTag("");
-              renderTags();
-            });
+            editingId.tag = editingId.tag === t.id ? null : t.id;
+            renderTags();
             return;
           }
           entry.tag = t.id;
@@ -1621,6 +1682,26 @@
           if ($("#newTag").classList.contains("open")) $("#newTagName").focus();
         }
       }, "＋ 新增標籤"));
+      const et = editMode.tag && tags.find((t) => t.id === editingId.tag);
+      if (et) {
+        row.append(itemEditor(et, {
+          icon: false, max: 16, used: () => countUsed("tag", et.id),
+          save: () => { saveTags(); },
+          close: () => { editingId.tag = null; renderTags(); },
+          remove: () => {
+            const i = tags.indexOf(et);
+            const wasCurrent = currentTag === et.id;
+            tags = tags.filter((x) => x.id !== et.id);
+            saveTags();
+            if (entry.tag === et.id) entry.tag = "";
+            if (wasCurrent) setCurrentTag("");
+            editingId.tag = null;
+            renderTags();
+            undoToast("已刪除「" + et.name + "」", () => { tags.splice(Math.min(i, tags.length), 0, et); saveTags(); if (wasCurrent) setCurrentTag(et.id); if (entry) renderTags(); });
+          }
+        }));
+      }
+      if (editMode.tag) row.prepend(el("p", { class: "edit-hint", style: "flex-basis:100%" }, "點一下標籤，可以改名字或刪除"));
     }
 
     $("#newTagSave").addEventListener("click", () => {
@@ -1639,6 +1720,7 @@
     function setupEdit(buttonId, key, rerender) {
       $("#" + buttonId).addEventListener("click", (e) => {
         editMode[key] = !editMode[key];
+        editingId[key] = null;
         e.currentTarget.textContent = editMode[key] ? "完成" : "編輯";
         rerender();
       });
