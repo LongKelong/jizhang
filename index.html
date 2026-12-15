@@ -2,6 +2,9 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
+  <!-- 安全：只准載入這個網站自己的檔案，不能偷偷連到別的網站 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eef2f7">
   <!-- 讓 iPhone「加入主畫面」後像一個真的 App -->
@@ -344,6 +347,29 @@
     .rec-line .small-btn { padding: 7px 10px; }
     .rec-line .main { flex: 1; min-width: 0; }
     .rec-line small { display: block; color: var(--sub); font-size: 12px; }
+    /* 密碼鎖 */
+    .lock {
+      position: fixed; inset: 0; z-index: 100; background: var(--bg);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .lock[hidden] { display: none; }
+    .locked .app, .locked .tabbar, .locked .sheet, .locked .toast { visibility: hidden; }
+    .lock-inner { width: 100%; max-width: 320px; text-align: center; }
+    .lock-icon { font-size: 40px; }
+    .lock-title { font-size: 18px; font-weight: 700; margin: 8px 0 14px; }
+    .lock-dots { display: flex; justify-content: center; gap: 12px; height: 16px; margin-bottom: 10px; }
+    .lock-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); }
+    .lock-dots i.on { background: var(--accent); }
+    .lock-msg { min-height: 40px; font-size: 13px; color: var(--expense); white-space: pre-line; }
+    .lock-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0 16px; }
+    .lock-keys button {
+      height: 58px; border-radius: 16px; border: none; background: var(--card); color: var(--text);
+      font-size: 22px; box-shadow: 0 1px 2px rgba(0,0,0,.08);
+    }
+    .lock-keys button.ok { background: var(--accent); color: #fff; font-size: 16px; font-weight: 700; }
+    .lock-keys button:disabled { opacity: .4; }
+    .pw-row { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .pw-row input { width: 100%; }
     .confirm-box { background: var(--expense-soft); border-radius: 12px; padding: 12px; margin-top: 10px; }
     .btn-row { display: flex; gap: 8px; margin-top: 8px; }
 
@@ -373,7 +399,10 @@
           <button class="month-label" id="monthLabel" title="回到本月"></button>
           <button class="icon-btn" id="nextMonth" aria-label="下個月">›</button>
         </div>
-        <button class="icon-btn" id="searchBtn" aria-label="搜尋">🔍</button>
+        <span>
+          <button class="icon-btn" id="eyeBtn" aria-label="隱藏金額">👁</button>
+          <button class="icon-btn" id="searchBtn" aria-label="搜尋">🔍</button>
+        </span>
       </div>
       <div class="search-bar" id="searchBar">
         <input id="searchInput" type="search" placeholder="搜尋項目、備註、分類、標籤、金額">
@@ -494,6 +523,18 @@
 
   <div class="toast" id="toast"></div>
 
+  <!-- ===== 密碼鎖 ===== -->
+  <div class="lock" id="lock" hidden>
+    <div class="lock-inner">
+      <div class="lock-icon">🔒</div>
+      <div class="lock-title" id="lockTitle">輸入密碼</div>
+      <div class="lock-dots" id="lockDots"></div>
+      <div class="lock-msg" id="lockMsg"></div>
+      <div class="lock-keys" id="lockKeys"></div>
+      <button class="text-btn" id="lockAlt">忘記密碼</button>
+    </div>
+  </div>
+
   <script>
     "use strict";
 
@@ -544,7 +585,12 @@
     }
 
     // 金額：1234.5 → "1,234.5"
+    let hideMoney = false;   // 隱藏金額（在別人面前打開時用）
     function money(n) {
+      if (hideMoney) return "•••";
+      return moneyRaw(n);
+    }
+    function moneyRaw(n) {
       return (Math.round(n * 100) / 100).toLocaleString("zh-TW", { maximumFractionDigits: 2 });
     }
     // 可能是負數的金額：-270 → "-$270"
@@ -1095,7 +1141,7 @@
             el("span", {}, due === Infinity ? "💾 還沒備份過，資料只存在這個瀏覽器裡" : "💾 已經 " + due + " 天沒有備份了"),
             el("span", { class: "banner-btns" },
               el("button", { class: "text-btn", onclick: () => { store("backupSnooze", addDays(today(), 7)); renderHome(); } }, "晚點"),
-              el("button", { class: "small-btn", onclick: () => { exportData(); renderHome(); } }, "備份"))));
+              el("button", { class: "small-btn", onclick: () => { ui.openSections.backup = true; show("settings"); } }, "備份"))));
         }
         const s = streak();
         if (s > 1) body.append(el("div", { class: "streak" }, el("span", {}, "🌱 已經連續記帳 " + s + " 天，慢慢來，做得很好")));
@@ -1537,7 +1583,7 @@
       const v = calc(entry.expr);
       const hasOp = /[+−×÷]/.test(entry.expr);
       $("#amountExpr").textContent = hasOp ? entry.expr : "";
-      $("#amountVal").textContent = Number.isFinite(v) ? "$" + money(v) : "算不出來";
+      $("#amountVal").textContent = Number.isFinite(v) ? "$" + moneyRaw(v) : "算不出來";   // 記帳時一定要看得到金額
       $("#amountVal").className = "amount-val " + entry.type;
     }
 
@@ -2063,7 +2109,8 @@
       return sel;
     }
 
-    let importData = null;    // 選好的備份檔，等待確認
+    let importData = null;    // 選好的備份檔（已檢查過），等待確認
+    let importLocked = null;  // 加密的備份檔，等待輸入密碼
 
     // ---------- 固定收支：新增／修改的表單 ----------
     function newRecForm() {
@@ -2215,6 +2262,9 @@
       body.innerHTML = "";
       body.append(el("div", { class: "topbar" }, el("span", { class: "month-label" }, "設定")));
 
+      // ---- 密碼鎖 ----
+      body.append(section("lock", "🔒 密碼鎖", lockSection()));
+
       // ---- 帳本 ----
       body.append(section("books", "📚 帳本", booksSection()));
       if (books.length > 1) {
@@ -2322,49 +2372,98 @@
       const fileInput = el("input", { type: "file", accept: ".json,application/json", style: "display:none" });
       fileInput.addEventListener("change", () => {
         const f = fileInput.files[0];
+        fileInput.value = "";
         if (!f) return;
+        if (f.size > 20 * 1024 * 1024) { toast("檔案太大，不像是記帳本的備份"); return; }
         const reader = new FileReader();
         reader.onload = () => {
+          importData = null; importLocked = null;
           try {
-            const data = JSON.parse(reader.result);
-            if (!Array.isArray(data.records)) throw new Error("no records");
-            importData = data;
+            const raw = JSON.parse(reader.result);
+            if (isObj(raw) && raw.encrypted) {
+              if (typeof raw.data !== "string" || typeof raw.salt !== "string" || typeof raw.iv !== "string") throw new Error("bad");
+              importLocked = raw;                         // 加密的：先問密碼
+            } else {
+              importData = cleanBackup(raw);
+            }
           } catch (e) {
-            importData = null;
-            toast("這個檔案不是記帳本的備份");
+            toast("這個檔案不是記帳本的備份，或是檔案壞掉了");
           }
+          ui.openSections.backup = true;
           renderSettings();
         };
         reader.readAsText(f);
       });
+      const pw1 = el("input", { type: "password", placeholder: "備份密碼（建議設定）", maxlength: "64", autocomplete: "new-password" });
+      const pw2 = el("input", { type: "password", placeholder: "再輸入一次密碼", maxlength: "64", autocomplete: "new-password" });
       const backupBody = el("div", {},
         el("p", { class: "hint" }, "資料只存在這個瀏覽器裡。換手機、清除瀏覽器資料之前，記得先匯出備份。建議每個月備份一次。"),
+        canCrypto ? el("div", { class: "pw-row" }, pw1, pw2,
+          el("p", { class: "hint", style: "margin:0" }, "設了密碼，備份檔被別人拿到也打不開。⚠️ 忘記密碼就沒辦法還原，請記好。")) : null,
         el("div", { class: "btn-row" },
-          el("button", { class: "small-btn", onclick: exportData }, "匯出備份"),
+          el("button", { class: "small-btn", onclick: () => {
+            if (canCrypto && pw1.value !== pw2.value) { toast("兩次密碼不一樣"); return; }
+            exportData(canCrypto ? pw1.value : "");
+          } }, "匯出備份"),
           el("button", { class: "small-btn outline", onclick: () => fileInput.click() }, "匯入備份")),
         fileInput);
+      if (importLocked) {
+        const ipw = el("input", { type: "password", placeholder: "備份密碼", maxlength: "64", autocomplete: "current-password" });
+        const unlockBtn = el("button", { class: "small-btn", onclick: async () => {
+          if (!ipw.value) { ipw.focus(); return; }
+          unlockBtn.disabled = true;
+          try {
+            importData = cleanBackup(JSON.parse(await decryptText(importLocked, ipw.value)));
+            importLocked = null;
+          } catch (e) {
+            toast("密碼不對，或檔案壞掉了");
+            unlockBtn.disabled = false;
+            return;
+          }
+          renderSettings();
+        } }, "解開");
+        backupBody.append(el("div", { class: "confirm-box" }, "🔒 這個備份有加密，請輸入匯出時設的密碼。",
+          el("div", { class: "pw-row" }, ipw),
+          el("div", { class: "btn-row" }, unlockBtn,
+            el("button", { class: "small-btn outline", onclick: () => { importLocked = null; renderSettings(); } }, "取消"))));
+        ui.openSections.backup = true;
+      }
       if (importData) {
         backupBody.append(el("div", { class: "confirm-box" },
           "這個備份有 " + importCount(importData) + " 筆紀錄" +
           (importData.exportedAt ? "（" + importData.exportedAt.slice(0, 10) + " 匯出）" : "") +
-          (importData.books ? "，共 " + importData.books.length + " 本帳。匯入後會取代目前所有帳本的紀錄和設定。" : "。匯入後會取代「我的帳」的紀錄和設定，其他帳本不變。"),
+          (importData.books ? "，共 " + importData.books.length + " 本帳。匯入後會取代目前所有帳本的紀錄和設定。" : "。匯入後會取代「我的帳」的紀錄和設定，其他帳本不變。") +
+          (importData.dropped ? "\n⚠️ 有 " + importData.dropped + " 筆資料格式不對，會略過。" : "") +
+          "\n匯入前會自動留一份現在的資料，弄錯了可以還原。",
           el("div", { class: "btn-row" },
             el("button", { class: "small-btn danger", onclick: applyImport }, "確定匯入"),
             el("button", { class: "small-btn outline", onclick: () => { importData = null; renderSettings(); } }, "取消"))));
         ui.openSections.backup = true;
       }
+      const snap = load(SNAP_KEY, null);
+      if (isObj(snap) && snap.at) {
+        const when = new Date(snap.at);
+        const label = (when.getMonth() + 1) + "/" + when.getDate() + " " + pad(when.getHours()) + ":" + pad(when.getMinutes());
+        const rb = el("button", { class: "small-btn outline" }, "還原");
+        rb.addEventListener("click", () => twoTap(rb, "確定還原？", restoreSnapshot));
+        const db = el("button", { class: "text-btn danger" }, "刪掉");
+        db.addEventListener("click", () => twoTap(db, "確定？", () => { localStorage.removeItem(SNAP_KEY); renderSettings(); }));
+        backupBody.append(el("div", { class: "manage-row", style: "margin-top:12px" },
+          el("span", { style: "flex:1;font-size:13px" }, "↩️ " + (snap.reason || "上一版") + "的資料（" + label + "）"), rb, db));
+      }
       body.append(section("backup", "💾 備份與還原", backupBody));
 
       // ---- 清除 ----
       const clearBtn = el("button", { class: "small-btn danger wide-btn" }, "清除所有資料");
-      clearBtn.addEventListener("click", () => twoTap(clearBtn, "再按一次就會全部清除，無法復原", () => {
+      clearBtn.addEventListener("click", () => twoTap(clearBtn, "再按一次就會全部清除", () => {
+        takeSnapshot("清除前");
         for (const b of books) if (b.id !== "main") bookKeys(b.id).forEach((k) => localStorage.removeItem(k));
-        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook"]
+        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts"]
           .forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* 忽略 */ } });
         location.reload();
       }));
       body.append(section("danger", "🗑️ 清除所有資料",
-        el("p", { class: "hint" }, "會刪掉所有帳本的紀錄和設定，回到剛安裝的樣子。建議先匯出備份。"), clearBtn));
+        el("p", { class: "hint" }, "會刪掉所有帳本的紀錄和設定（包括密碼鎖），回到剛安裝的樣子。會自動留一份在「備份與還原」，弄錯了可以還原；如果要徹底刪乾淨（例如手機要給別人），清除後再到那裡按「刪掉」。"), clearBtn));
 
       body.append(el("p", { class: "hint", style: "text-align:center;margin-top:20px" },
         "我的記帳本・共 " + records.length + " 筆紀錄"));
@@ -2428,7 +2527,7 @@
       return wrap;
     }
 
-    function exportData() {
+    async function exportData(password) {
       // 最外層放「我的帳」（舊版也能讀），其他帳本放在 bookData
       const data = Object.assign({ app: "我的記帳本", version: 2, exportedAt: new Date().toISOString() },
         readBook("main"), { books, bookData: {} });
@@ -2438,7 +2537,11 @@
         data.bookData[b.id] = readBook(b.id);
         total += data.bookData[b.id].records.length;
       }
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      let text = JSON.stringify(data, null, 2);
+      if (password) {
+        try { text = JSON.stringify(await encryptText(text, password)); } catch (e) { toast("加密失敗，沒有匯出"); return; }
+      }
+      const blob = new Blob([text], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = el("a", { href: url, download: "記帳備份-" + today() + ".json" });
       document.body.append(a);
@@ -2446,7 +2549,8 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
       store("lastBackup", today());
-      toast("已匯出 " + total + " 筆紀錄");
+      toast("已匯出 " + total + " 筆紀錄" + (password ? "（有加密）" : ""));
+      if (ui.view === "settings") renderSettings();
     }
 
     function importCount(d) {
@@ -2465,6 +2569,7 @@
     }
     function applyImport() {
       const d = importData;
+      if (!takeSnapshot("匯入前")) toast("空間不夠，沒辦法留一份匯入前的資料");
       lastId = 0;
       if (Array.isArray(d.books) && d.books.length) {
         // 新版備份：整組帳本一起還原
@@ -2484,6 +2589,292 @@
     }
 
     // =====================================================================
+    // 安全：密碼鎖、加密備份、匯入檢查、自動留上一版
+    // =====================================================================
+    const canCrypto = !!(window.crypto && crypto.subtle && crypto.getRandomValues);
+    const enc = new TextEncoder();
+    function b64(bytes) {
+      let t = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return btoa(t);
+    }
+    function unb64(t) {
+      const raw = atob(t);
+      const a = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i);
+      return a;
+    }
+    function randomBytes(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+    async function passKey(pass) { return crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveBits", "deriveKey"]); }
+    // 密碼 → 一串「指紋」。只存指紋，不存密碼本身
+    async function pinHash(pin, salt, iter) {
+      const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: iter, hash: "SHA-256" }, await passKey(pin), 256);
+      return b64(new Uint8Array(bits));
+    }
+    async function aesKey(pass, salt, iter) {
+      return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: iter, hash: "SHA-256" },
+        await passKey(pass), { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    }
+    async function encryptText(text, pass) {
+      const salt = randomBytes(16), iv = randomBytes(12), iter = 250000;
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(pass, salt, iter), enc.encode(text));
+      return { app: "我的記帳本", encrypted: 1, iter, salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(ct)) };
+    }
+    async function decryptText(file, pass) {
+      const iter = Math.min(Math.max(Number(file.iter) || 250000, 1000), 2000000);
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(file.iv) },
+        await aesKey(pass, unb64(file.salt), iter), unb64(file.data));
+      return new TextDecoder().decode(pt);
+    }
+
+    // ---------- 匯入檢查：壞掉或奇怪的資料擋下來 ----------
+    const str = (v, max) => (typeof v === "string" ? v : v === null || v === undefined ? "" : String(v)).slice(0, max);
+    const isDate = (t) => typeof t === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t) && !isNaN(parseDate(t));
+    const isKey = (v) => typeof v === "string" && /^[\w\-]{1,40}$/.test(v);
+    const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+    const numIn = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+    function cleanBookData(d, stat) {
+      if (!isObj(d)) return null;
+      const out = { records: [], categories: null, payments: null, tags: null, budget: null, recurring: null };
+      const seen = new Set();
+      for (const r of Array.isArray(d.records) ? d.records : []) {
+        if (!isObj(r)) { stat.dropped++; continue; }
+        const type = r.type === undefined ? "expense" : ["expense", "income", "transfer"].includes(r.type) ? r.type : null;
+        const amount = numIn(r.amount, 0, 1e12);
+        let id = numIn(r.id, 1, 9e15);
+        const date = r.date === undefined && id ? dateText(new Date(id)) : r.date;
+        if (!type || amount === null || !isDate(date)) { stat.dropped++; continue; }
+        if (!id || seen.has(id)) id = newId();
+        seen.add(id);
+        const rec = {
+          id, type, amount, date, category: str(r.category, 40), payment: str(r.payment, 40), to: str(r.to, 40),
+          tag: str(r.tag, 40), name: str(r.name, 60), note: str(r.note, 200)
+        };
+        if (r.recurring) rec.recurring = str(r.recurring, 40);
+        out.records.push(rec);
+      }
+      if (Array.isArray(d.categories)) {
+        out.categories = d.categories.filter((c) => isObj(c) && isKey(c.id) && ["expense", "income"].includes(c.type))
+          .map((c) => {
+            const x = { id: c.id, type: c.type, name: str(c.name, 20) || "未命名", icon: str(c.icon, 8) || "📦" };
+            if (c.type === "expense") x.group = str(c.group, 20);
+            return x;
+          });
+      }
+      if (Array.isArray(d.payments)) {
+        out.payments = d.payments.filter((x) => isObj(x) && isKey(x.id)).map((x) => {
+          const y = { id: x.id, name: str(x.name, 20) || "未命名", icon: str(x.icon, 8) || "💳" };
+          const init = numIn(x.initial, -1e12, 1e12);
+          if (init) y.initial = init;
+          return y;
+        });
+      }
+      if (Array.isArray(d.tags)) out.tags = d.tags.filter((t) => isObj(t) && isKey(t.id)).map((t) => ({ id: t.id, name: str(t.name, 20) || "未命名" }));
+      if (isObj(d.budget)) {
+        const groups = {};
+        if (isObj(d.budget.groups)) for (const g in d.budget.groups) { const v = numIn(d.budget.groups[g], 0, 1e12); if (v) groups[str(g, 20)] = v; }
+        out.budget = { total: numIn(d.budget.total, 0, 1e12) || 0, groups };
+      }
+      if (Array.isArray(d.recurring)) {
+        out.recurring = [];
+        for (const rc of d.recurring) {
+          const amount = isObj(rc) ? numIn(rc.amount, 0.01, 1e12) : null;
+          if (!amount || !isKey(rc.id) || !["expense", "income", "transfer"].includes(rc.type)) { stat.dropped++; continue; }
+          const x = {
+            id: rc.id, type: rc.type, amount, category: str(rc.category, 40), payment: str(rc.payment, 40), to: str(rc.to, 40),
+            name: str(rc.name, 60), freq: ["week", "month", "year"].includes(rc.freq) ? rc.freq : "month",
+            weekday: numIn(rc.weekday, 0, 6) ?? 1, month: numIn(rc.month, 1, 12) || 1, day: numIn(rc.day, 1, 31) || 1,
+            start: isDate(rc.start) || /^\d{4}-\d{2}$/.test(rc.start || "") ? rc.start : today(),
+            lastDate: isDate(rc.lastDate) ? rc.lastDate : null
+          };
+          if (/^\d{4}-\d{2}$/.test(rc.last || "")) x.last = rc.last;       // 舊版格式，讀進來會自動轉換
+          out.recurring.push(x);
+        }
+      }
+      return out;
+    }
+    // 整個備份檔：檢查後回傳乾淨的版本；完全不像備份就丟出錯誤
+    function cleanBackup(d) {
+      if (!isObj(d) || !Array.isArray(d.records)) throw new Error("不是記帳本的備份");
+      const stat = { dropped: 0 };
+      const out = cleanBookData(d, stat);
+      out.exportedAt = typeof d.exportedAt === "string" ? d.exportedAt.slice(0, 30) : "";
+      if (Array.isArray(d.books)) {
+        const ids = new Set();
+        out.books = d.books.filter((b) => isObj(b) && isKey(b.id) && !ids.has(b.id) && ids.add(b.id)).map((b) => ({
+          id: b.id, name: str(b.name, 10) || "帳本", icon: str(b.icon, 8) || "📒", kind: BOOK_KINDS[b.kind] ? b.kind : "normal"
+        }));
+        out.bookData = {};
+        for (const b of out.books) {
+          if (b.id === "main") continue;
+          const bd = isObj(d.bookData) ? cleanBookData(d.bookData[b.id], stat) : null;
+          if (bd) out.bookData[b.id] = bd;
+        }
+        if (!out.books.length) delete out.books;
+      }
+      out.dropped = stat.dropped;
+      return out;
+    }
+
+    // ---------- 自動留上一版：匯入、清除之前 ----------
+    const SNAP_KEY = "snapshot";
+    function takeSnapshot(reason) {
+      const data = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k !== SNAP_KEY) data[k] = localStorage.getItem(k);
+      }
+      try {
+        localStorage.setItem(SNAP_KEY, JSON.stringify({ at: new Date().toISOString(), reason, data }));
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    function restoreSnapshot() {
+      const snap = load(SNAP_KEY, null);
+      if (!snap || !isObj(snap.data)) return;
+      const keep = localStorage.getItem(SNAP_KEY);
+      localStorage.clear();
+      localStorage.setItem(SNAP_KEY, keep);
+      for (const k in snap.data) { try { localStorage.setItem(k, snap.data[k]); } catch (e) { /* 忽略 */ } }
+      location.reload();
+    }
+
+    // ---------- 密碼鎖 ----------
+    // lock: { salt, hash, iter, after: 幾分鐘沒用就上鎖（0 = 一離開就鎖）}
+    const LOCK_ITER = 150000;
+    let lockCfg = load("lock", null);
+    if (!isObj(lockCfg) || !lockCfg.hash) lockCfg = null;
+    const lockUI = { mode: "", pin: "", first: "", busy: false, done: null, forgetArmed: false };
+    let unlocked = !lockCfg;
+    let hiddenAt = 0;
+
+    function lockFails() { const f = load("lockFails", null); return isObj(f) ? f : { n: 0, until: 0 }; }
+    function lockWait() { return Math.max(0, lockFails().until - Date.now()); }
+
+    // mode：unlock 解鎖、check 確認舊密碼、new 設新密碼、confirm 再輸入一次
+    function openLock(mode, done) {
+      lockUI.mode = mode; lockUI.pin = ""; lockUI.done = done || null; lockUI.forgetArmed = false;
+      if (mode === "unlock") { unlocked = false; document.body.classList.add("locked"); }
+      $("#lock").hidden = false;
+      drawLock("");
+    }
+    function closeLock() {
+      $("#lock").hidden = true;
+      lockUI.mode = "";
+      if (unlocked) document.body.classList.remove("locked");
+    }
+    function drawLock(msg) {
+      const titles = { unlock: "輸入密碼", check: "先輸入目前的密碼", new: "設定 4～6 位數字密碼", confirm: "再輸入一次" };
+      $("#lockTitle").textContent = titles[lockUI.mode];
+      const dots = $("#lockDots");
+      dots.innerHTML = "";
+      const n = Math.max(4, lockUI.pin.length);
+      for (let i = 0; i < n; i++) dots.append(el("i", { class: i < lockUI.pin.length ? "on" : "" }));
+      const wait = lockUI.mode === "unlock" || lockUI.mode === "check" ? lockWait() : 0;
+      $("#lockMsg").textContent = wait ? "密碼錯太多次，請等 " + Math.ceil(wait / 1000) + " 秒再試" : msg || "";
+      const keys = $("#lockKeys");
+      keys.innerHTML = "";
+      for (const k of ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "確定"]) {
+        keys.append(el("button", {
+          class: k === "確定" ? "ok" : "", disabled: !!wait || lockUI.busy,
+          "aria-label": k === "⌫" ? "刪除一個數字" : k, onclick: () => lockKey(k)
+        }, k));
+      }
+      const alt = $("#lockAlt");
+      alt.classList.toggle("danger", lockUI.forgetArmed);
+      alt.textContent = lockUI.mode === "unlock" ? (lockUI.forgetArmed ? "確定清除所有資料？再按一次" : "忘記密碼") : "取消";
+      if (wait) setTimeout(() => { if (lockUI.mode) drawLock(""); }, Math.min(wait, 1000));
+    }
+    async function lockKey(k) {
+      if (lockUI.busy || lockWait() && (lockUI.mode === "unlock" || lockUI.mode === "check")) return;
+      if (k === "⌫") { lockUI.pin = lockUI.pin.slice(0, -1); drawLock(""); return; }
+      if (k !== "確定") {
+        if (lockUI.pin.length >= 6) return;
+        lockUI.pin += k;
+        drawLock("");
+        if (lockUI.pin.length < 6) return;           // 滿 6 位自動送出
+      }
+      if (lockUI.pin.length < 4) { drawLock("至少要 4 位數字"); return; }
+      const pin = lockUI.pin;
+      lockUI.pin = "";
+      if (lockUI.mode === "new") { lockUI.first = pin; lockUI.mode = "confirm"; drawLock(""); return; }
+      if (lockUI.mode === "confirm") {
+        if (pin !== lockUI.first) { lockUI.mode = "new"; drawLock("兩次不一樣，請重新設定"); return; }
+        lockUI.busy = true; drawLock("");
+        const salt = randomBytes(16);
+        lockCfg = { salt: b64(salt), hash: await pinHash(pin, salt, LOCK_ITER), iter: LOCK_ITER, after: lockCfg ? lockCfg.after : 1 };
+        store("lock", lockCfg);
+        lockUI.busy = false;
+        const done = lockUI.done;
+        closeLock();
+        toast("已設定密碼鎖");
+        if (done) done();
+        return;
+      }
+      // unlock / check：比對密碼
+      lockUI.busy = true; drawLock("");
+      const good = (await pinHash(pin, unb64(lockCfg.salt), lockCfg.iter || LOCK_ITER)) === lockCfg.hash;
+      lockUI.busy = false;
+      if (!good) {
+        const f = lockFails();
+        f.n++;
+        if (f.n >= 5) f.until = Date.now() + Math.min(30000 * Math.pow(2, f.n - 5), 15 * 60000);   // 錯 5 次後要等，越錯等越久
+        store("lockFails", f);
+        drawLock("密碼不對" + (f.n >= 3 && f.n < 5 ? "（再錯 " + (5 - f.n) + " 次要等一下）" : ""));
+        return;
+      }
+      localStorage.removeItem("lockFails");
+      if (lockUI.mode === "unlock") { unlocked = true; closeLock(); return; }
+      const done = lockUI.done;
+      closeLock();
+      if (done) done();
+    }
+    $("#lockAlt").addEventListener("click", () => {
+      if (lockUI.mode !== "unlock") { closeLock(); return; }
+      if (!lockUI.forgetArmed) {
+        lockUI.forgetArmed = true;
+        drawLock("忘記密碼只能清除這支手機上所有的記帳資料，\n之後可以用「匯入備份」把資料拿回來。");
+        return;
+      }
+      localStorage.clear();
+      location.reload();
+    });
+    // 實體鍵盤也可以輸入
+    document.addEventListener("keydown", (e) => {
+      if (!lockUI.mode) return;
+      if (/^[0-9]$/.test(e.key)) lockKey(e.key);
+      else if (e.key === "Backspace") lockKey("⌫");
+      else if (e.key === "Enter") lockKey("確定");
+    });
+
+    function lockSection() {
+      const wrap = el("div", {});
+      if (!canCrypto) {
+        wrap.append(el("p", { class: "hint" }, "這個瀏覽器不支援加密，沒辦法使用密碼鎖。請用 https 網址打開。"));
+        return wrap;
+      }
+      if (!lockCfg) {
+        wrap.append(el("p", { class: "hint" }, "設定之後，打開記帳本要先輸入密碼，別人拿到你的手機也看不到。密碼只存加密後的指紋，連我們也看不到。"),
+          el("button", { class: "small-btn wide-btn", onclick: () => openLock("new", renderSettings) }, "設定密碼"));
+        return wrap;
+      }
+      wrap.append(el("p", { class: "hint" }, "🔒 密碼鎖已開啟。忘記密碼只能清除資料重來，記得定期匯出備份。"),
+        el("div", { class: "manage-row" }, el("span", { style: "flex:1" }, "多久沒用就上鎖"),
+          selectOf([[0, "一離開就鎖"], [1, "1 分鐘"], [5, "5 分鐘"], [15, "15 分鐘"]], lockCfg.after, (v) => {
+            lockCfg.after = Number(v); store("lock", lockCfg); toast("已更新");
+          })),
+        el("div", { class: "btn-row" },
+          el("button", { class: "small-btn outline", onclick: () => openLock("check", () => openLock("new", renderSettings)) }, "更改密碼"),
+          el("button", { class: "small-btn danger", onclick: () => openLock("check", () => {
+            lockCfg = null; localStorage.removeItem("lock"); unlocked = true; toast("已關閉密碼鎖"); renderSettings();
+          }) }, "關閉密碼鎖")));
+      return wrap;
+    }
+    function lockNow() { if (lockCfg && unlocked) openLock("unlock"); }
+
+    // =====================================================================
     // 10. 開始
     // =====================================================================
     function checkRecurring() {
@@ -2491,13 +2882,32 @@
       if (added) toast("已自動記下 " + added + " 筆固定收支");
       return added;
     }
+    hideMoney = load("hideAmounts", false) === true;
+    function drawEye() {
+      $("#eyeBtn").textContent = hideMoney ? "🙈" : "👁";
+      $("#eyeBtn").setAttribute("aria-label", hideMoney ? "顯示金額" : "隱藏金額");
+    }
+    $("#eyeBtn").addEventListener("click", () => {
+      hideMoney = !hideMoney;
+      store("hideAmounts", hideMoney);
+      drawEye();
+      toast(hideMoney ? "金額已隱藏，再按一次顯示" : "金額已顯示");
+      renderAll();
+    });
+    drawEye();
+    if (lockCfg) openLock("unlock");
     checkRecurring();
     renderAll();
 
     // App 放在背景很久（例如過了午夜）再打開時：補記到期的固定收支，並更新畫面上的「今天」
     let shownDay = today();
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible") {
+        hiddenAt = Date.now();
+        if (lockCfg && lockCfg.after === 0) lockNow();      // 一離開就鎖：切換 App 的預覽畫面也看不到內容
+        return;
+      }
+      if (lockCfg && unlocked && hiddenAt && Date.now() - hiddenAt >= (lockCfg.after || 0) * 60000) lockNow();
       const added = checkRecurring();
       const dayChanged = today() !== shownDay;
       const wasThisMonth = ui.month === monthOf(shownDay);
