@@ -314,6 +314,16 @@
     /* ========== 預算 ========== */
     .budget-big { font-size: 26px; font-weight: 700; margin: 4px 0; }
     .acc-total-label { font-size: 13px; color: var(--sub); }
+    .money-card { cursor: pointer; }
+    .money-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .money-head .seg { margin: 0; flex: none; }
+    .money-head .seg button { padding: 4px 10px; font-size: 13px; }
+    .money-parts { display: flex; gap: 16px; font-size: 13px; color: var(--sub); flex-wrap: wrap; }
+    .money-parts b { color: var(--text); }
+    .acc-sub { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 2px 0 12px; }
+    .acc-sub select { width: 100%; padding: 6px 8px; border-radius: 10px; }
+    .acc-sub .hint { grid-column: 1 / -1; }
+    .acc-group { font-size: 13px; color: var(--sub); margin: 10px 0 2px; }
     .init-input { flex: 0 0 84px !important; width: 84px; text-align: right; padding: 8px !important; }
     .budget-line { display: flex; justify-content: space-between; font-size: 13px; color: var(--sub); margin-top: 6px; }
     .budget-row { padding: 10px 0; border-top: 1px solid var(--line); }
@@ -831,6 +841,19 @@
     }
     loadBook();
 
+    // 一次性：「我的帳」加上國泰銀行，信用卡綁到國泰（已經記的紀錄不動）
+    if (currentBook === "main" && !load("acctSetup1", false)) {
+      const mainPays = payments;
+      if (!mainPays.some((p) => /國泰/.test(p.name))) mainPays.push({ id: "cathay", name: "國泰", icon: "🏦", kind: "bank" });
+      const cathay = mainPays.find((p) => /國泰/.test(p.name));
+      for (const p of mainPays) {
+        if (!p.kind) p.kind = payKind(p);
+        if (p.kind === "card" && !p.payFrom && cathay) p.payFrom = cathay.id;
+      }
+      store("payments", mainPays);
+      store("acctSetup1", true);
+    }
+
     function saveRecords() { store(bk("records"), records); }
     function saveCategories() { store(bk("categories2"), categories); }
     function savePayments() { store(bk("payments"), payments); }
@@ -902,6 +925,98 @@
       return addMonths(monthOf(last), 1) + "-01";
     }
 
+    // =====================================================================
+    // 帳戶：存款（現金、銀行）和信用卡
+    // =====================================================================
+    // 帳戶可以多幾個欄位：
+    //   kind: "cash" | "bank" | "card"
+    //   信用卡：closeDay 每月幾號結帳、payDay 每月幾號扣款、payFrom 從哪個帳戶扣、
+    //           payStart 從哪天開始自動扣（設定那天，不會補扣以前的）、paidTo 自動扣到哪一天
+    const PAY_KINDS = [["cash", "💵 現金"], ["bank", "🏦 銀行"], ["card", "💳 信用卡"]];
+    function payKind(p) {
+      if (!p) return "cash";
+      if (p.kind) return p.kind;
+      if (/信用卡/.test(p.name) || p.id === "credit") return "card";
+      if (/銀行|郵局|帳戶|金融卡|國泰|交割|存款/.test(p.name)) return "bank";
+      return "cash";
+    }
+    // 每個帳戶到 upTo 那天（含）的餘額
+    function balancesUpTo(upTo) {
+      const bal = { "": 0 };
+      payments.forEach((p) => { bal[p.id] = Number(p.initial) || 0; });
+      const key = (id) => (id in bal ? id : "");
+      for (const r of records) {
+        if (r.date > upTo) continue;
+        if (r.type === "income") bal[key(r.payment)] += r.amount;
+        else if (r.type === "expense") bal[key(r.payment)] -= r.amount;
+        else if (r.type === "transfer") { bal[key(r.payment)] -= r.amount; bal[key(r.to)] += r.amount; }
+      }
+      return bal;
+    }
+    // 存款合計、信用卡還沒繳、扣掉卡費後剩多少
+    function moneyNow() {
+      const bal = balancesUpTo(today());
+      let saving = bal[""] || 0, owed = 0;
+      for (const p of payments) {
+        if (payKind(p) === "card") owed -= bal[p.id];
+        else saving += bal[p.id];
+      }
+      return { bal, saving, owed, net: saving - owed };
+    }
+    const cardReady = (c) => payKind(c) === "card" && c.closeDay && c.payDay && c.payFrom && c.payFrom !== c.id &&
+      payments.some((x) => x.id === c.payFrom);
+    const dayIn = (mk, d) => mk + "-" + pad(Math.min(d, daysInMonth(mk)));
+    // 某個月份結帳那期：結帳日、扣款日（扣款日比結帳日小就是下個月）
+    function cardCycle(c, mk) {
+      const close = dayIn(mk, c.closeDay);
+      const due = c.payDay > c.closeDay ? dayIn(mk, c.payDay) : dayIn(addMonths(mk, 1), c.payDay);
+      return { close, due };
+    }
+    // 這期要扣多少：結帳那天欠的，減掉結帳後到扣款前已經自己繳的
+    function cardBill(c, cyc) {
+      const owed = -(balancesUpTo(cyc.close)[c.id] || 0);
+      const paid = sumOf(records.filter((r) => r.type === "transfer" && r.to === c.id && !r.autopay && r.date > cyc.close && r.date <= cyc.due));
+      return Math.max(0, Math.round((owed - paid) * 100) / 100);
+    }
+    // 下一次（還沒扣的）扣款：給畫面顯示用
+    function nextCardBill(c) {
+      if (!cardReady(c)) return null;
+      const t = today();
+      for (let mk = addMonths(monthOf(t), -2); mk <= addMonths(monthOf(t), 1); mk = addMonths(mk, 1)) {
+        const cyc = cardCycle(c, mk);
+        if (cyc.due > t || (cyc.due === t && (c.paidTo || "") < t)) {
+          const done = cyc.close <= t;
+          return { due: cyc.due, close: cyc.close, amount: done ? cardBill(c, cyc) : null };
+        }
+      }
+      return null;
+    }
+    // 到了扣款日，自動記一筆「銀行 → 信用卡」
+    function applyCardPay() {
+      const t = today();
+      let added = 0;
+      for (const c of payments) {
+        if (!cardReady(c)) continue;
+        const from = c.paidTo && c.paidTo > (c.payStart || "") ? c.paidTo : (c.payStart || t);
+        for (let mk = addMonths(monthOf(from), -1), guard = 0; guard < 400; mk = addMonths(mk, 1), guard++) {
+          const cyc = cardCycle(c, mk);
+          if (cyc.due > t) break;
+          if (cyc.due < (c.payStart || t) || (c.paidTo && cyc.due <= c.paidTo)) continue;
+          const amount = cardBill(c, cyc);
+          if (amount > 0) {
+            records.push({
+              id: newId(), type: "transfer", category: "", payment: c.payFrom, to: c.id, tag: "",
+              name: c.name + "自動扣款", amount, date: cyc.due, note: (Number(cyc.close.slice(5, 7))) + " 月帳單", autopay: c.id
+            });
+            added++;
+          }
+          c.paidTo = cyc.due;
+        }
+      }
+      savePayments();
+      return added;
+    }
+
     function applyRecurring() {
       const t = today();
       let added = 0;
@@ -925,6 +1040,7 @@
           date = firstOccurrence(rc, nextPeriodStart(rc, date));
         }
       }
+      added += applyCardPay();
       if (added) {
         saveRecords();
         store(bk("recurring"), recurring);
@@ -975,7 +1091,7 @@
       importData = null;
       ui.manageMode = {};
       const added = applyRecurring();
-      if (added) toast("已自動記下 " + added + " 筆固定收支");
+      if (added) toast("已自動記下 " + added + " 筆固定收支或卡費");
       renderAll();
     }
     function renderAll() {
@@ -1131,6 +1247,7 @@
             el("div", { class: "bar" + (left < 0 ? " over" : "") }, el("div", { style: "width:" + pct + "%" })));
         }
         body.append(card);
+        if (ui.month === monthOf(today())) body.append(moneyCard());
 
         const tg = findTag(currentTag);
         if (tg) {
@@ -1181,6 +1298,35 @@
     const sheet = $("#sheet");
     let entry = null;                                  // 正在編輯的這一筆
     const editMode = { cat: false, pay: false, tag: false };
+
+    // 首頁「現在有多少錢」：可以切換扣不扣卡費
+    let netMode = load("netMode", "net");
+    function netSeg(onPick) {
+      return seg([["net", "扣掉卡費"], ["gross", "不扣卡費"]], netMode, (v) => {
+        netMode = v; store("netMode", v); onPick();
+      });
+    }
+    function moneyCard() {
+      const m = moneyNow();
+      const hasCard = payments.some((p) => payKind(p) === "card");
+      const big = hasCard && netMode === "net" ? m.net : m.saving;
+      const label = hasCard && netMode === "net" ? "扣掉卡費後剩" : "存款合計";
+      const head = el("div", { class: "money-head" }, el("span", { class: "acc-total-label" }, "💰 " + label));
+      if (hasCard) {
+        const sg = netSeg(renderHome);
+        sg.addEventListener("click", (e) => e.stopPropagation());
+        head.append(sg);
+      }
+      return el("div", {
+        class: "card money-card", role: "button", "aria-label": "看每個帳戶",
+        onclick: () => { rep.type = "account"; rep.range = "month"; show("report"); }
+      },
+        head,
+        el("div", { class: "budget-big" + (big < 0 ? " expense" : "") }, signed(big)),
+        hasCard ? el("div", { class: "money-parts" },
+          el("span", {}, "存款 ", el("b", {}, signed(m.saving))),
+          el("span", {}, "信用卡還沒繳 ", el("b", { class: m.owed > 0 ? "expense" : "" }, "$" + money(Math.max(0, m.owed))))) : null);
+    }
 
     function setCurrentTag(id) { currentTag = id; store(bk("currentTag"), id); }
 
@@ -1865,20 +2011,33 @@
         else if (r.type === "transfer") { move(r.payment, -r.amount); move(r.to, r.amount); }
       }
       const list = Object.values(acc).filter((a) => a.id || a.used);
-      const total = list.reduce((s, a) => s + a.bal, 0);
+      const isCard = (a) => a.id && payKind(findPayment(a.id)) === "card";
+      const saving = list.filter((a) => !isCard(a)).reduce((s, a) => s + a.bal, 0);
+      const owed = -list.filter(isCard).reduce((s, a) => s + a.bal, 0);
+      const hasCard = list.some(isCard);
+      const total = hasCard && netMode === "net" ? saving - owed : saving;
       const endText = isYear ? year + " 年底" : end.slice(5).replace("-", "/");
       const word = isYear ? "今年" : "本月";
 
       body.append(el("div", { class: "card" },
-        el("div", { class: "acc-total-label" }, "所有帳戶合計（到 " + endText + "）"),
+        el("div", { class: "money-head" },
+          el("span", { class: "acc-total-label" }, (hasCard && netMode === "net" ? "扣掉卡費後剩" : "存款合計") + "（到 " + endText + "）"),
+          hasCard ? netSeg(renderReport) : null),
         el("div", { class: "budget-big" + (total < 0 ? " expense" : "") }, signed(total)),
+        hasCard ? el("div", { class: "money-parts" },
+          el("span", {}, "存款 ", el("b", {}, signed(saving))),
+          el("span", {}, "信用卡還沒繳 ", el("b", { class: owed > 0 ? "expense" : "" }, "$" + money(Math.max(0, owed))))) : null,
         payments.some((p) => Number(p.initial))
           ? null
           : el("p", { class: "hint", style: "margin-bottom:0" }, "到「設定 → 帳戶與付款方式」填上每個帳戶的起始餘額，這裡的數字才會跟真的一樣。")));
 
       const toggle = (key) => { rep.open = rep.open === key ? "" : key; renderReport(); };
       const card = el("div", { class: "card" }, el("p", { class: "hint", style: "margin-top:0" }, "點一下帳戶可以看" + word + "的明細。信用卡是負的，代表還沒繳的金額。"));
-      for (const a of list) {
+      const ordered = list.filter((a) => !isCard(a)).concat(list.filter(isCard));
+      let lastGroup = "";
+      for (const a of ordered) {
+        const g = isCard(a) ? "💳 信用卡" : "💰 存款";
+        if (hasCard && g !== lastGroup) { card.append(el("div", { class: "acc-group" }, g)); lastGroup = g; }
         const p = findPayment(a.id);
         const key = "a" + a.id;
         const row = el("div", { class: "legend-row" },
@@ -1886,6 +2045,15 @@
             el("span", { class: "legend-name" }, p.icon + " " + p.name),
             el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))),
           el("div", { class: "legend-cmp" }, word + " 流入 $" + money(a.inflow) + "・流出 $" + money(a.outflow)));
+        if (isCard(a)) {
+          const c = findPayment(a.id);
+          const nb = nextCardBill(c);
+          row.append(el("div", { class: "legend-cmp" }, !cardReady(c)
+            ? "到「設定 → 帳戶」填結帳日、扣款日和扣款帳戶，就會自動扣卡費"
+            : nb && nb.amount !== null
+              ? nb.due.slice(5).replace("-", "/") + " 從" + findPayment(c.payFrom).name + "扣 $" + money(nb.amount)
+              : nb ? nb.close.slice(5).replace("-", "/") + " 結帳，" + nb.due.slice(5).replace("-", "/") + " 從" + findPayment(c.payFrom).name + "扣款" : ""));
+        }
         if (rep.open === key) {
           const keyOf = (id) => (payments.some((x) => x.id === id) ? id : "");
           const recs = records.filter((r) => r.date >= start && r.date <= end &&
@@ -2260,6 +2428,30 @@
       renderSettings();
     }
 
+    // 帳戶設定的第二行：種類；信用卡再加結帳日、扣款日、扣款帳戶
+    function accountSubRow(p) {
+      const row = el("div", { class: "acc-sub" });
+      const days = Array.from({ length: 31 }, (_, i) => [i + 1, (i + 1) + " 號"]);
+      const startAuto = () => { if (cardReady(p) && !p.payStart) { p.payStart = today(); delete p.paidTo; } };
+      const done = () => {
+        startAuto();
+        savePayments();
+        const added = applyRecurring();
+        if (added) toast("已自動記下 " + added + " 筆卡費");
+        renderSettings();
+      };
+      row.append(selectOf(PAY_KINDS, payKind(p), (v) => { p.kind = v; done(); }));
+      if (payKind(p) === "card") {
+        const banks = payments.filter((x) => x.id !== p.id && payKind(x) !== "card");
+        row.append(
+          selectOf([["", "結帳日"]].concat(days.map(([d, t]) => [d, t + "結帳"])), p.closeDay || "", (v) => { p.closeDay = Number(v) || undefined; done(); }),
+          selectOf([["", "扣款日"]].concat(days.map(([d, t]) => [d, t + "扣款"])), p.payDay || "", (v) => { p.payDay = Number(v) || undefined; done(); }),
+          selectOf([["", "從哪扣"]].concat(banks.map((b) => [b.id, "從" + b.name + "扣"])), p.payFrom || "", (v) => { p.payFrom = v; done(); }));
+        if (!cardReady(p)) row.append(el("span", { class: "hint", style: "margin:0" }, "三個都選好，到了扣款日就會自動扣卡費"));
+      }
+      return row;
+    }
+
     function renderSettings() {
       const body = $("#settingsBody");
       body.innerHTML = "";
@@ -2331,6 +2523,7 @@
           icon: true, save: savePayments, list: () => payments, used: () => countUsed("payment", p.id),
           remove: () => { payments = payments.filter((x) => x.id !== p.id); savePayments(); }
         }));
+        payBody.append(accountSubRow(p));
       }
       const npIcon = el("input", { class: "icon-input", placeholder: "💳", maxlength: "4" });
       const npName = el("input", { placeholder: "新的付款方式", maxlength: "12" });
@@ -2345,7 +2538,7 @@
       }, "加入")));
       if (!paySorting) {
         payBody.insertBefore(el("p", { class: "hint" },
-          "右邊的數字是「起始餘額」：開始用記帳本那天，帳戶裡有多少錢。信用卡如果有還沒繳的，就填負數（例如 -3000）。填了之後，報表的「帳戶」就能看到每個帳戶現在剩多少。"),
+          "右邊的數字是「起始餘額」：開始用記帳本那天，帳戶裡有多少錢。信用卡如果有還沒繳的，就填負數（例如 -3000）。下一行選帳戶種類；信用卡選好結帳日、扣款日和從哪個銀行扣，到了扣款日就會自動記一筆扣款（從設定那天開始，不會補扣以前的）。"),
         payBody.children[1]);
       }
       body.append(section("payments", "💳 帳戶與付款方式", payBody));
@@ -2461,7 +2654,7 @@
       clearBtn.addEventListener("click", () => twoTap(clearBtn, "再按一次就會全部清除", () => {
         takeSnapshot("清除前");
         for (const b of books) if (b.id !== "main") bookKeys(b.id).forEach((k) => localStorage.removeItem(k));
-        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts"]
+        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts", "netMode", "acctSetup1"]
           .forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* 忽略 */ } });
         location.reload();
       }));
@@ -2654,6 +2847,7 @@
           tag: str(r.tag, 40), name: str(r.name, 60), note: str(r.note, 200)
         };
         if (r.recurring) rec.recurring = str(r.recurring, 40);
+        if (isKey(r.autopay)) rec.autopay = r.autopay;
         out.records.push(rec);
       }
       if (Array.isArray(d.categories)) {
@@ -2669,6 +2863,10 @@
           const y = { id: x.id, name: str(x.name, 20) || "未命名", icon: str(x.icon, 8) || "💳" };
           const init = numIn(x.initial, -1e12, 1e12);
           if (init) y.initial = init;
+          if (["cash", "bank", "card"].includes(x.kind)) y.kind = x.kind;
+          for (const k of ["closeDay", "payDay"]) { const v = numIn(x[k], 1, 31); if (v) y[k] = Math.round(v); }
+          if (isKey(x.payFrom)) y.payFrom = x.payFrom;
+          for (const k of ["payStart", "paidTo"]) if (isDate(x[k])) y[k] = x[k];
           return y;
         });
       }
@@ -2966,7 +3164,7 @@
     // =====================================================================
     function checkRecurring() {
       const added = applyRecurring();
-      if (added) toast("已自動記下 " + added + " 筆固定收支");
+      if (added) toast("已自動記下 " + added + " 筆固定收支或卡費");
       return added;
     }
     hideMoney = load("hideAmounts", false) === true;
