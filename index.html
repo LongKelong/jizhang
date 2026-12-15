@@ -152,6 +152,9 @@
       padding: 8px 12px; font-size: 14px; margin-bottom: 12px;
     }
 
+    .banner-btns { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .banner-btns .small-btn { padding: 5px 12px; }
+
     /* ========== 明細（首頁）========== */
     .search-bar { display: none; gap: 8px; margin-bottom: 12px; }
     .search-bar.open { display: flex; }
@@ -827,6 +830,22 @@
       return n;
     }
 
+    // 多久沒備份：超過 30 天回傳天數，從沒備份過回傳 Infinity，不用提醒回傳 0
+    function daysBetween(a, b) { return Math.round((parseDate(b) - parseDate(a)) / 86400000); }
+    function backupDue() {
+      if (records.filter((r) => !r.recurring).length < 5) return 0;
+      const t = today();
+      if (load("backupSnooze", "") > t) return 0;
+      const last = load("lastBackup", "");
+      if (last) {
+        const d = daysBetween(last, t);
+        return d >= 30 ? d : 0;
+      }
+      // 從沒備份過：開始記帳滿 7 天才提醒
+      const first = records.reduce((m, r) => (r.date < m ? r.date : m), t);
+      return daysBetween(first, t) >= 7 ? Infinity : 0;
+    }
+
     function matches(r, q) {
       const c = findCategory(r.category);
       const p = findPayment(r.payment);
@@ -889,6 +908,14 @@
           body.append(el("div", { class: "tag-banner" },
             el("span", {}, "🏷️ 新紀錄會自動加上「" + tg.name + "」"),
             el("button", { class: "text-btn", onclick: () => { setCurrentTag(""); renderHome(); } }, "停止")));
+        }
+        const due = backupDue();
+        if (due) {
+          body.append(el("div", { class: "tag-banner" },
+            el("span", {}, due === Infinity ? "💾 還沒備份過，資料只存在這個瀏覽器裡" : "💾 已經 " + due + " 天沒有備份了"),
+            el("span", { class: "banner-btns" },
+              el("button", { class: "text-btn", onclick: () => { store("backupSnooze", addDays(today(), 7)); renderHome(); } }, "晚點"),
+              el("button", { class: "small-btn", onclick: () => { exportData(); renderHome(); } }, "備份"))));
         }
         const s = streak();
         if (s > 1) body.append(el("div", { class: "streak" }, el("span", {}, "🌱 已經連續記帳 " + s + " 天，慢慢來，做得很好")));
@@ -1867,7 +1894,7 @@
       // ---- 清除 ----
       const clearBtn = el("button", { class: "small-btn danger wide-btn" }, "清除所有資料");
       clearBtn.addEventListener("click", () => twoTap(clearBtn, "再按一次就會全部清除，無法復原", () => {
-        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick"]
+        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze"]
           .forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* 忽略 */ } });
         location.reload();
       }));
@@ -1890,6 +1917,7 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
+      store("lastBackup", today());
       toast("已匯出 " + records.length + " 筆紀錄");
     }
 
@@ -1915,8 +1943,26 @@
     // =====================================================================
     // 10. 開始
     // =====================================================================
-    applyRecurring();
+    function checkRecurring() {
+      const added = applyRecurring();
+      if (added) toast("已自動記下 " + added + " 筆固定收支");
+      return added;
+    }
+    checkRecurring();
     renderAll();
+
+    // App 放在背景很久（例如過了午夜）再打開時：補記到期的固定收支，並更新畫面上的「今天」
+    let shownDay = today();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      const added = checkRecurring();
+      const dayChanged = today() !== shownDay;
+      const wasThisMonth = ui.month === monthOf(shownDay);
+      shownDay = today();
+      if (sheet.classList.contains("open")) return;          // 正在記帳就不要打擾
+      if (dayChanged && wasThisMonth) ui.month = monthOf(shownDay);   // 跨月了就跟著換到新的月份
+      if (added || dayChanged) renderAll();
+    });
 
     // 讓 App 可以離線使用、加到手機主畫面（需要 https 或 localhost）
     if ("serviceWorker" in navigator && (location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname))) {
