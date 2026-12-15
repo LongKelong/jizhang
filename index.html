@@ -1281,12 +1281,13 @@
     }
 
     $("#entryDelete").addEventListener("click", (e) => {
-      twoTap(e.currentTarget, "確定刪除？", () => {
+      twoTap(e.currentTarget, "確定？", () => {
+        const removed = records.find((r) => r.id === entry.id);
         records = records.filter((r) => r.id !== entry.id);
         saveRecords();
         closeEntry();
-        toast("已刪除");
         renderAll();
+        undoToast("已刪除一筆紀錄", () => { records.push(removed); saveRecords(); });
       });
     });
     document.querySelectorAll("#typeSeg button").forEach((b) => b.addEventListener("click", () => setEntryType(b.dataset.type)));
@@ -1575,7 +1576,18 @@
       const del = el("button", { class: "small-btn danger" }, "刪除");
       del.addEventListener("click", () => {
         const used = opts.used();
-        twoTap(del, used ? "確定？" + used + "筆在用" : "確定？", () => { opts.remove(); renderSettings(); });
+        twoTap(del, used ? "確定？" + used + "筆在用" : "確定？", () => {
+          // 記下原本的位置，按「復原」時放回去
+          const list = opts.list();
+          const i = list.indexOf(item);
+          opts.remove();
+          renderSettings();
+          undoToast("已刪除「" + item.name + "」", () => {
+            const now = opts.list();
+            now.splice(Math.min(i, now.length), 0, item);
+            opts.save();
+          });
+        });
       });
       row.append(del);
       return row;
@@ -1755,7 +1767,7 @@
       // ---- 分類管理 ----
       const catBody = el("div", {});
       const catOpts = (c) => ({
-        icon: true, save: saveCategories, used: () => countUsed("category", c.id),
+        icon: true, save: saveCategories, list: () => categories, used: () => countUsed("category", c.id),
         remove: () => { categories = categories.filter((x) => x.id !== c.id); saveCategories(); }
       });
       for (const g of GROUPS) {
@@ -1777,7 +1789,7 @@
       const payBody = el("div", {});
       for (const p of payments) {
         payBody.append(manageRow(p, {
-          icon: true, save: savePayments, used: () => countUsed("payment", p.id),
+          icon: true, save: savePayments, list: () => payments, used: () => countUsed("payment", p.id),
           remove: () => { payments = payments.filter((x) => x.id !== p.id); savePayments(); }
         }));
       }
@@ -1799,7 +1811,7 @@
       if (!tags.length) tagBody.append(el("p", { class: "hint" }, "還沒有標籤。出國或辦活動時，可以建一個標籤，把相關的花費都歸在一起。"));
       for (const t of tags) {
         tagBody.append(manageRow(t, {
-          icon: false, save: saveTags, used: () => countUsed("tag", t.id),
+          icon: false, save: saveTags, list: () => tags, used: () => countUsed("tag", t.id),
           remove: () => { tags = tags.filter((x) => x.id !== t.id); saveTags(); if (currentTag === t.id) setCurrentTag(""); }
         }));
       }
