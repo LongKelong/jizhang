@@ -417,6 +417,11 @@
       </div>
 
       <div class="sheet-scroll">
+        <div id="bookSection">
+          <div class="sec-head"><span class="label">記在哪本帳</span></div>
+          <div class="chip-row" id="entryBookRow"></div>
+        </div>
+
         <div id="catSection">
           <div class="sec-head">
             <span class="label">分類</span>
@@ -1158,6 +1163,7 @@
         $("#entryNote").value = "";
       }
       entry.group = findCategory(entry.category).group || GROUPS[0];
+      entry.fromBook = currentBook;           // 這筆原本在哪本帳（改到別本帳時要從原本的拿掉）
       $("#entryDelete").style.visibility = entry.id ? "visible" : "hidden";
       $("#entryCopy").style.display = entry.id ? "" : "none";
       renderEntry();
@@ -1195,7 +1201,47 @@
       renderEntry();
     }
 
+    // 記一筆畫面上方：選要記在哪本帳
+    function renderEntryBooks() {
+      const row = $("#entryBookRow");
+      row.innerHTML = "";
+      $("#bookSection").style.display = books.length > 1 ? "" : "none";
+      for (const b of books) {
+        row.append(el("button", {
+          class: "chip" + (b.id === currentBook ? " selected" : ""),
+          onclick: () => moveEntryToBook(b.id)
+        }, b.icon + " " + b.name));
+      }
+      row.append(el("button", {
+        class: "chip add",
+        onclick: () => { closeEntry(); ui.openSections.books = true; show("settings"); toast("在「帳本」最下面可以新增，例如另一個經費來源"); }
+      }, "＋ 新帳本"));
+    }
+    // 換到別本帳：分類和帳戶換成那本帳的，金額、項目、備註、日期留著
+    function moveEntryToBook(id) {
+      if (id === currentBook) return;
+      switchBook(id);
+      const type = entry.type;
+      const pick = lastPick[type] || {};
+      const okPay = (x) => payments.some((p) => p.id === x);
+      if (type === "transfer") {
+        entry.payment = okPay(pick.payment) ? pick.payment : (payments[0] ? payments[0].id : "");
+        entry.to = okPay(pick.to) && pick.to !== entry.payment ? pick.to
+          : ((payments.find((p) => p.id !== entry.payment) || {}).id || "");
+        entry.tag = "";
+      } else {
+        entry.category = categories.some((c) => c.id === pick.category && c.type === type) ? pick.category : (firstCategory(type) || {}).id || "";
+        entry.group = findCategory(entry.category).group || GROUPS[0];
+        entry.payment = okPay(pick.payment) ? pick.payment : (payments[0] ? payments[0].id : "");
+        entry.to = "";
+        entry.tag = currentTag;
+      }
+      renderEntry();
+      toast("改記在「" + book().name + "」");
+    }
+
     function renderEntry() {
+      renderEntryBooks();
       document.querySelectorAll("#typeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.type === entry.type));
       const isTransfer = entry.type === "transfer";
       $("#payLabel").textContent = isTransfer ? "從哪個帳戶" : entry.type === "expense" ? "付款方式" : "存入哪裡";
@@ -1526,7 +1572,13 @@
         name: $("#entryName").value.trim(), note: $("#entryNote").value.trim()
       };
       let msg;
-      if (entry.id) {
+      if (entry.id && entry.fromBook !== currentBook) {
+        // 從原本的帳本拿掉，放進現在這本
+        const key = bookKey(entry.fromBook, "records");
+        store(key, load(key, []).filter((r) => r.id !== entry.id));
+        records.push(Object.assign({ id: entry.id }, data));
+        msg = "已移到「" + book().name + "」";
+      } else if (entry.id) {
         Object.assign(records.find((r) => r.id === entry.id), data);
         msg = "已更新";
       } else {
@@ -1548,6 +1600,7 @@
 
     $("#entryDelete").addEventListener("click", (e) => {
       twoTap(e.currentTarget, "確定？", () => {
+        if (entry.fromBook !== currentBook) switchBook(entry.fromBook);
         const removed = records.find((r) => r.id === entry.id);
         records = records.filter((r) => r.id !== entry.id);
         saveRecords();
