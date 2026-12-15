@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#5b8c6a"/>
-  <rect x="136" y="104" width="240" height="304" rx="28" fill="#f6f3ee"/>
-  <rect x="136" y="104" width="48" height="304" rx="24" fill="#e3d9c9"/>
-  <rect x="210" y="168" width="136" height="16" rx="8" fill="#cfc5b6"/>
-  <rect x="210" y="212" width="136" height="16" rx="8" fill="#cfc5b6"/>
-  <rect x="210" y="256" width="96" height="16" rx="8" fill="#cfc5b6"/>
-  <circle cx="330" cy="344" r="62" fill="#e3a94f"/>
-  <circle cx="330" cy="344" r="40" fill="none" stroke="#f6f3ee" stroke-width="10"/>
+  <rect width="512" height="512" rx="112" fill="#5a7d8b"/>
+  <rect x="136" y="104" width="240" height="304" rx="28" fill="#eef2f7"/>
+  <rect x="136" y="104" width="48" height="304" rx="24" fill="#e0d8cf"/>
+  <rect x="210" y="168" width="136" height="16" rx="8" fill="#c3ccd2"/>
+  <rect x="210" y="212" width="136" height="16" rx="8" fill="#c3ccd2"/>
+  <rect x="210" y="256" width="96" height="16" rx="8" fill="#c3ccd2"/>
+  <circle cx="330" cy="344" r="62" fill="#a39b8f"/>
+  <circle cx="330" cy="344" r="40" fill="none" stroke="#eef2f7" stroke-width="10"/>
 </svg>

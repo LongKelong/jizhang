@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f6f3ee">
+  <meta name="theme-color" content="#eef2f7">
   <!-- 讓 iPhone「加入主畫面」後像一個真的 App -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -17,32 +17,34 @@
   <style>
     /* ========== 顏色：淺色和深色模式各一套 ========== */
     :root {
-      --bg: #f6f3ee;
+      --bg: #eef2f7;
       --card: #ffffff;
-      --text: #2f2b27;
-      --sub: #8a837b;
-      --line: #e7e1d8;
-      --accent: #5b8c6a;
-      --accent-soft: #e5efe7;
-      --expense: #c8645a;
-      --expense-soft: #f6e2de;
-      --income: #3f8a63;
-      --chip: #efeae2;
-      --shadow: 0 1px 3px rgba(60, 40, 20, .07);
+      --text: #282d30;
+      --sub: #6e737a;
+      --line: #d6dde3;
+      --accent: #5a7d8b;
+      --accent-soft: #dbe6ec;
+      --expense: #7b6e62;
+      --expense-soft: #e0d8cf;
+      --income: #3f6878;
+      --chip: #e4e9ee;
+      --on-accent: #ffffff;
+      --shadow: 0 1px 3px rgba(40, 50, 60, .08);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #1c1b19;
-        --card: #282623;
-        --text: #eeeae4;
-        --sub: #a39c93;
-        --line: #3b3834;
-        --accent: #7fb08e;
-        --accent-soft: #2f3c33;
-        --expense: #e3877c;
-        --expense-soft: #45302d;
-        --income: #72c294;
-        --chip: #34312d;
+        --bg: #1c1c1e;
+        --card: #282d30;
+        --text: #eef2f7;
+        --sub: #a0a3a8;
+        --line: #3a4248;
+        --accent: #9fc1dd;
+        --accent-soft: #33434d;
+        --expense: #cac2ba;
+        --expense-soft: #403833;
+        --income: #a5c8d6;
+        --chip: #33393d;
+        --on-accent: #1c1c1e;
         --shadow: none;
       }
     }
@@ -134,10 +136,10 @@
     .chip.selected { border-color: var(--accent); background: var(--accent-soft); }
     .chip.add { border-style: dashed; color: var(--sub); }
     .chip.editing, .cat.editing { border-style: dashed; border-color: var(--expense); color: var(--expense); }
-    .armed { background: var(--expense) !important; border-color: var(--expense) !important; color: #fff !important; }
+    .armed { background: var(--expense) !important; border-color: var(--expense) !important; color: var(--on-accent) !important; }
 
     .small-btn {
-      border: 1.5px solid var(--accent); background: var(--accent); color: #fff;
+      border: 1.5px solid var(--accent); background: var(--accent); color: var(--on-accent);
       border-radius: 10px; padding: 8px 14px; font-size: 14px; white-space: nowrap;
     }
     .small-btn.outline { background: none; color: var(--accent); }
@@ -188,8 +190,8 @@
     .tab.active span { filter: none; opacity: 1; }
     .fab {
       justify-self: center; width: 58px; height: 58px; border-radius: 50%; border: none;
-      background: var(--accent); color: #fff; font-size: 32px; line-height: 1;
-      margin-top: -24px; margin-bottom: 4px; box-shadow: 0 4px 14px rgba(40, 70, 50, .3);
+      background: var(--accent); color: var(--on-accent); font-size: 32px; line-height: 1;
+      margin-top: -24px; margin-bottom: 4px; box-shadow: 0 4px 14px rgba(40, 60, 75, .3);
     }
 
     /* ========== 記一筆（從下面滑上來的畫面）========== */
@@ -259,7 +261,7 @@
     }
     .key:active { filter: brightness(.92); }
     .key.op { color: var(--accent); font-weight: 700; }
-    .key.ok { grid-row: span 2; height: auto; background: var(--accent); color: #fff; font-size: 18px; font-weight: 700; }
+    .key.ok { grid-row: span 2; height: auto; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; }
 
     /* ========== 報表 ========== */
     .chart-wrap { display: flex; justify-content: center; }
@@ -1231,7 +1233,7 @@
     // =====================================================================
     // 7. 報表
     // =====================================================================
-    const COLORS = ["#5b8c6a", "#e0915f", "#c8645a", "#6f8fc0", "#c9a23f", "#9b7bb8", "#4fa3a5", "#b9857a", "#8a9a5b", "#c77d9b"];
+    const COLORS = ["#5a7d8b", "#a39b8f", "#9fc1dd", "#7b6e62", "#8b9ba6", "#cac2ba", "#3a4c55", "#a8bbbc", "#56636e", "#4e4540"];
 
     // 把紀錄照「分類 / 付款方式 / 標籤」分組加總，從大到小排
     function breakdown(recs, dim) {
@@ -1263,7 +1265,7 @@
       }
       const sorted = Object.values(tops).sort((a, b) => b.total - a.total);
       sorted.forEach((t, i) => {
-        t.color = COLORS[i] || "#b8b2a9";
+        t.color = COLORS[i] || "#bbb3a9";
         if (t.children) t.children = Object.values(t.children).sort((a, b) => b.total - a.total);
       });
       return sorted;
