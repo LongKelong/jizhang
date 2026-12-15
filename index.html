@@ -2069,7 +2069,7 @@
     function newRecForm() {
       const now = new Date();
       return {
-        id: null, type: "expense", category: "rent",
+        id: null, type: "expense", category: (categories.find((c) => c.id === "rent") || firstCategory("expense") || {}).id || "",
         payment: payments[0] ? payments[0].id : "", to: payments[1] ? payments[1].id : "",
         name: "", amount: "", freq: "month",
         weekday: now.getDay(), month: now.getMonth() + 1, day: now.getDate(), start: today()
@@ -2133,7 +2133,7 @@
       const isTransfer = rf.type === "transfer";
       const typeSel = selectOf([["expense", "支出"], ["income", "收入"], ["transfer", "轉帳"]], rf.type, (v) => {
         rf.type = v;
-        rf.category = v === "income" ? "salary" : "rent";
+        rf.category = v === "income" ? "salary" : "rent";   // 這本帳沒有的話，下面畫選單時會換成第一個
         renderSettings();
       });
       let second;
