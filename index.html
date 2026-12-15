@@ -335,6 +335,16 @@
     .acc-sub select { width: 100%; padding: 6px 8px; border-radius: 10px; }
     .acc-sub .hint { grid-column: 1 / -1; }
     .acc-group { font-size: 13px; color: var(--sub); margin: 10px 0 2px; }
+    .book-btn.assets { font-weight: 700; }
+    .book-sep { flex: none; width: 1px; background: var(--line); margin: 6px 2px; }
+    .asset-sum { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 4px; }
+    .asset-sum h3 { margin: 0; font-size: 16px; }
+    .asset-sum b { font-size: 18px; }
+    .asset-book { font-size: 12px; color: var(--sub); margin-left: 4px; font-weight: 400; }
+    .asset-out { opacity: .75; }
+    .asset-check { width: 22px; height: 22px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
+    label.legend-line { cursor: pointer; }
+    .money-link { font-size: 13px; color: var(--accent); margin-top: 6px; }
     .init-input { flex: 0 0 84px !important; width: 84px; text-align: right; padding: 8px !important; }
     .budget-line { display: flex; justify-content: space-between; font-size: 13px; color: var(--sub); margin-top: 6px; }
     .budget-row { padding: 10px 0; border-top: 1px solid var(--line); }
@@ -436,6 +446,9 @@
 
     <!-- ===== 報表 ===== -->
     <section class="view" id="view-report"><div id="reportBody"></div></section>
+
+    <!-- ===== 總資產（全部帳本） ===== -->
+    <section class="view" id="view-assets"><div id="assetsBody"></div></section>
 
     <!-- ===== 預算 ===== -->
     <section class="view" id="view-budget"><div id="budgetBody"></div></section>
@@ -955,11 +968,12 @@
       return "cash";
     }
     // 每個帳戶到 upTo 那天（含）的餘額
-    function balancesUpTo(upTo) {
+    function balancesUpTo(upTo) { return calcBalances(payments, records, upTo); }
+    function calcBalances(pays, recs, upTo) {
       const bal = { "": 0 };
-      payments.forEach((p) => { bal[p.id] = Number(p.initial) || 0; });
+      pays.forEach((p) => { bal[p.id] = Number(p.initial) || 0; });
       const key = (id) => (id in bal ? id : "");
-      for (const r of records) {
+      for (const r of recs) {
         if (r.date > upTo) continue;
         if (r.type === "income") bal[key(r.payment)] += r.amount;
         else if (r.type === "expense") bal[key(r.payment)] -= r.amount;
@@ -1085,10 +1099,15 @@
       const bar = $("#bookBar");
       bar.innerHTML = "";
       bar.style.display = books.length > 1 ? "" : "none";
+      const inAssets = ui.view === "assets";
+      bar.append(el("button", {
+        class: "book-btn assets" + (inAssets ? " active" : ""),
+        onclick: () => show("assets")
+      }, "💰 總資產"), el("span", { class: "book-sep" }));
       for (const b of books) {
         bar.append(el("button", {
-          class: "book-btn" + (b.id === currentBook ? " active" : ""),
-          onclick: () => switchBook(b.id)
+          class: "book-btn" + (b.id === currentBook && !inAssets ? " active" : ""),
+          onclick: () => { switchBook(b.id); if (ui.view === "assets") show("home"); }
         }, b.icon + " " + b.name));
       }
       // 換了用語的地方
@@ -1113,6 +1132,7 @@
       if (ui.view === "home") renderHome();
       else if (ui.view === "report") renderReport();
       else if (ui.view === "budget") renderBudget();
+      else if (ui.view === "assets") renderAssets();
       else renderSettings();
     }
     document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => show(t.dataset.view)));
@@ -1366,7 +1386,101 @@
         el("div", { class: "budget-big" + (big < 0 ? " expense" : "") }, signed(big)),
         hasCard ? el("div", { class: "money-parts" },
           el("span", {}, "存款 ", el("b", {}, signed(m.saving))),
-          el("span", {}, "信用卡還沒繳 ", el("b", { class: m.owed > 0 ? "expense" : "" }, "$" + money(Math.max(0, m.owed))))) : null);
+          el("span", {}, "信用卡還沒繳 ", el("b", { class: m.owed > 0 ? "expense" : "" }, "$" + money(Math.max(0, m.owed))))) : null,
+        books.length > 1 ? el("button", { class: "text-btn money-link", onclick: (e) => { e.stopPropagation(); show("assets"); } }, "看全部帳本的總資產 ›") : null);
+    }
+
+    // =====================================================================
+    // 總資產：把幾本帳的帳戶放在一起看（每本帳可以選要不要算進去）
+    // =====================================================================
+    // 經費是別人的錢，預設不算進去
+    function inTotal(b) { return typeof b.inTotal === "boolean" ? b.inTotal : b.kind !== "fund"; }
+    // 暫時換到別本帳做事（例如自動扣卡費），做完換回來
+    function withBook(id, fn) {
+      const keep = currentBook;
+      if (id === keep) return fn();
+      currentBook = id;
+      loadBook();
+      try { return fn(); } finally { currentBook = keep; loadBook(); }
+    }
+    // 每本帳、每個帳戶現在的餘額
+    function allAccounts() {
+      const t = today();
+      const out = [];
+      for (const b of books) {
+        const d = b.id === currentBook ? { payments, records } : readBook(b.id);
+        const bal = calcBalances(d.payments, d.records, t);
+        for (const p of d.payments) {
+          const used = Number(p.initial) || d.records.some((r) => r.payment === p.id || r.to === p.id);
+          out.push({ book: b, pay: p, kind: payKind(p), bal: bal[p.id] || 0, used: !!used });
+        }
+        if (bal[""]) out.push({ book: b, pay: { id: "", name: "沒指定帳戶", icon: "❔" }, kind: "cash", bal: bal[""], used: true });
+      }
+      return out;
+    }
+    const ASSET_GROUPS = [["bank", "🏦 銀行存款"], ["cash", "💵 現金"], ["card", "💳 信用卡（還沒繳的是負的）"]];
+    function renderAssets() {
+      const body = $("#assetsBody");
+      body.innerHTML = "";
+      body.append(el("div", { class: "topbar" }, el("span", { class: "month-label" }, "💰 總資產")));
+      const all = allAccounts();
+      const inc = all.filter((a) => inTotal(a.book));
+      const sum = (list) => list.reduce((s, a) => s + a.bal, 0);
+      const saving = sum(inc.filter((a) => a.kind !== "card"));
+      const owed = -sum(inc.filter((a) => a.kind === "card"));
+      const hasCard = inc.some((a) => a.kind === "card" && a.used);
+      const big = hasCard && netMode === "net" ? saving - owed : saving;
+      const inNames = books.filter(inTotal).map((b) => b.icon + " " + b.name).join("、");
+
+      body.append(el("div", { class: "card" },
+        el("div", { class: "money-head" },
+          el("span", { class: "acc-total-label" }, hasCard && netMode === "net" ? "扣掉卡費後剩" : "存款合計"),
+          hasCard ? netSeg(renderAssets) : null),
+        el("div", { class: "budget-big" + (big < 0 ? " expense" : "") }, signed(big)),
+        el("div", { class: "money-parts" },
+          el("span", {}, "銀行 ", el("b", {}, signed(sum(inc.filter((a) => a.kind === "bank"))))),
+          el("span", {}, "現金 ", el("b", {}, signed(sum(inc.filter((a) => a.kind === "cash"))))),
+          hasCard ? el("span", {}, "卡費還沒繳 ", el("b", { class: owed > 0 ? "expense" : "" }, "$" + money(Math.max(0, owed)))) : null),
+        el("p", { class: "hint", style: "margin-bottom:0" }, inNames ? "算進去的帳本：" + inNames : "還沒有帳本算進總資產，到下面打勾。")));
+
+      // 依種類：銀行存款、現金、信用卡
+      const goBook = (b) => { switchBook(b.id); rep.type = "account"; rep.range = "month"; ui.month = monthOf(today()); show("report"); };
+      const row = (a, showBook) => el("div", { class: "legend-row" },
+        el("button", { class: "legend-line legend-btn", onclick: () => goBook(a.book) },
+          el("span", { class: "legend-name" }, a.pay.icon + " " + a.pay.name, showBook ? el("span", { class: "asset-book" }, a.book.icon + " " + a.book.name) : null),
+          el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))));
+      const many = books.filter(inTotal).length > 1;
+      for (const [k, title] of ASSET_GROUPS) {
+        const list = inc.filter((a) => a.kind === k && (a.used || k === "bank"));
+        if (!list.length) continue;
+        const card = el("div", { class: "card" },
+          el("div", { class: "asset-sum" }, el("h3", {}, title), el("b", { class: sum(list) < 0 ? "expense" : "" }, signed(sum(list)))));
+        list.forEach((a) => card.append(row(a, many)));
+        if (k === "bank" && !list.some((a) => Number(a.pay.initial))) {
+          card.append(el("p", { class: "hint", style: "margin-bottom:0" }, "每個銀行帳戶只要在「設定 → 💳 帳戶與付款方式」填一次現在的餘額，之後記帳會自己加減。"));
+        }
+        body.append(card);
+      }
+
+      // 每本帳：要不要算進去
+      const bookCard = el("div", { class: "card" },
+        el("div", { class: "asset-sum" }, el("h3", {}, "📚 哪些帳本算進總資產")),
+        el("p", { class: "hint", style: "margin-top:0" }, "打勾的帳本會加在一起；沒打勾的（例如學校經費）另外列，不會混在你的錢裡。"));
+      for (const b of books) {
+        const mine = all.filter((a) => a.book.id === b.id);
+        const s = sum(mine);
+        const on = inTotal(b);
+        const cb = el("input", { type: "checkbox", class: "asset-check", "aria-label": b.name + " 算進總資產",
+          onchange: (e) => { b.inTotal = e.target.checked; store("books", books); renderAssets(); } });
+        cb.checked = on;
+        bookCard.append(el("div", { class: "legend-row" + (on ? "" : " asset-out") },
+          el("label", { class: "legend-line" }, cb,
+            el("span", { class: "legend-name" }, b.icon + " " + b.name, el("span", { class: "asset-book" }, on ? "算進去" : "另外看")),
+            el("span", { class: "legend-amt" + (s < 0 ? " expense" : "") }, signed(s))),
+          on ? null : el("div", { class: "legend-cmp" }, mine.filter((a) => a.used || Number(a.pay.initial)).map((a) => a.pay.name + " " + signed(a.bal)).join("・") || "還沒有紀錄")));
+      }
+      body.append(bookCard);
+      body.append(el("p", { class: "hint" }, "股票帳本這裡算的是交割帳戶裡的現金，不含股票現在的市值。點任一個帳戶可以看那本帳的明細。"));
     }
 
     function setCurrentTag(id) { currentTag = id; store(bk("currentTag"), id); }
@@ -3014,7 +3128,8 @@
       if (Array.isArray(d.books)) {
         const ids = new Set();
         out.books = d.books.filter((b) => isObj(b) && isKey(b.id) && !ids.has(b.id) && ids.add(b.id)).map((b) => ({
-          id: b.id, name: str(b.name, 10) || "帳本", icon: str(b.icon, 8) || "📒", kind: BOOK_KINDS[b.kind] ? b.kind : "normal"
+          id: b.id, name: str(b.name, 10) || "帳本", icon: str(b.icon, 8) || "📒", kind: BOOK_KINDS[b.kind] ? b.kind : "normal",
+          ...(typeof b.inTotal === "boolean" ? { inTotal: b.inTotal } : {})
         }));
         out.bookData = {};
         for (const b of out.books) {
@@ -3274,7 +3389,8 @@
     // 10. 開始
     // =====================================================================
     function checkRecurring() {
-      const added = applyRecurring();
+      let added = applyRecurring();
+      for (const b of books) if (b.id !== currentBook) added += withBook(b.id, applyRecurring);
       if (added) toast("已自動記下 " + added + " 筆固定收支或卡費");
       return added;
     }
