@@ -2822,7 +2822,7 @@
     function closeLock() {
       $("#lock").hidden = true;
       lockUI.mode = "";
-      if (unlocked) document.body.classList.remove("locked");
+      if (unlocked) { document.body.classList.remove("locked"); runDeepLink(); }
     }
     function drawLock(msg) {
       const titles = { unlock: "輸入密碼", check: "先輸入目前的密碼", new: "設定 4～6 位數字密碼", confirm: "再輸入一次" };
@@ -2982,9 +2982,33 @@
       renderAll();
     });
     drawEye();
+    // 直達網址（給小工具、捷徑用）：
+    //   #add          打開「記一筆」
+    //   #add=fund     切到「學校經費」再打開「記一筆」（帳本的代號：main、fund、stock）
+    //   #book=stock   只切換帳本
+    let deepLink = "";
+    function takeDeepLink() {
+      const h = decodeURIComponent(location.hash.slice(1));
+      if (!/^(add|book)(=[\w\-]{1,40})?$/.test(h)) return;
+      deepLink = h;
+      history.replaceState(null, "", location.pathname + location.search);   // 網址清乾淨，重新整理不會再跳一次
+    }
+    function runDeepLink() {
+      if (!deepLink || !unlocked) return;
+      const [what, id] = deepLink.split("=");
+      deepLink = "";
+      if (sheet.classList.contains("open")) closeEntry();
+      if (id && books.some((b) => b.id === id)) switchBook(id);
+      if (ui.view !== "home") show("home");
+      if (what === "add") openEntry(null);
+    }
+    window.addEventListener("hashchange", () => { takeDeepLink(); runDeepLink(); });
+    takeDeepLink();
+
     if (lockCfg) openLock("unlock");
     checkRecurring();
     renderAll();
+    runDeepLink();
 
     // App 放在背景很久（例如過了午夜）再打開時：補記到期的固定收支，並更新畫面上的「今天」
     let shownDay = today();
