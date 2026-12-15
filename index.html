@@ -268,9 +268,11 @@
       background: var(--card); border-top: 1px solid var(--line);
       padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
     }
-    .amount-row { display: flex; align-items: center; gap: 10px; padding: 2px 4px 6px; }
-    .amount-cat { font-size: 14px; color: var(--sub); white-space: nowrap; }
-    .amount-box { flex: 1; text-align: right; min-width: 0; }
+    .amount-row { display: flex; align-items: flex-end; gap: 10px; padding: 2px 4px 6px; }
+    .amount-left { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    .amount-cat { font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .amount-left input { padding: 8px 10px; border-radius: 10px; }
+    .amount-box { flex: 0 0 auto; max-width: 48%; text-align: right; min-width: 90px; }
     .amount-expr { font-size: 13px; color: var(--sub); min-height: 16px; overflow: hidden; text-overflow: ellipsis; }
     .amount-val { font-size: 30px; font-weight: 700; line-height: 1.15; }
     .date-row { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 8px; }
@@ -515,7 +517,6 @@
         </div>
 
         <div class="field-row">
-          <input id="entryName" placeholder="項目（可以不填）" maxlength="30">
           <input id="entryNote" placeholder="備註（可以不填）" maxlength="60">
         </div>
         <button class="small-btn outline wide-btn" id="entryCopy" style="margin-top:14px">📋 複製成新的一筆（日期改成今天）</button>
@@ -523,7 +524,11 @@
 
       <div class="keypad-area">
         <div class="amount-row">
-          <span class="amount-cat" id="amountCat"></span>
+          <div class="amount-left">
+            <span class="amount-cat" id="amountCat"></span>
+            <input id="entryName" placeholder="這筆是什麼？（可以不填）" maxlength="30" list="nameList" enterkeyhint="done" autocomplete="off" aria-label="項目">
+            <datalist id="nameList"></datalist>
+          </div>
           <div class="amount-box">
             <div class="amount-expr" id="amountExpr"></div>
             <div class="amount-val" id="amountVal">$0</div>
@@ -1373,6 +1378,7 @@
     function openEntry(rec) {
       editMode.cat = editMode.pay = editMode.tag = false;
       editingId.cat = editingId.pay = editingId.tag = null;
+      nameListFor = "";
       ["editCat", "editPay", "editTag"].forEach((id) => { $("#" + id).textContent = "編輯"; });
       ["newCat", "newPay", "newTag"].forEach((id) => $("#" + id).classList.remove("open"));
 
@@ -1480,7 +1486,6 @@
       $("#catSection").style.display = isTransfer ? "none" : "";
       $("#tagSection").style.display = isTransfer ? "none" : "";
       $("#toSection").style.display = isTransfer ? "" : "none";
-      $("#entryName").placeholder = isTransfer ? "說明（例：繳卡費）" : "項目（可以不填）";
       renderCategories();
       renderPayments();
       renderTags();
@@ -1804,7 +1809,31 @@
       renderAmount();
     }
 
+    // 項目欄：依分類給提示，並列出這個分類最近用過的項目，點一下就能選
+    let nameListFor = "";
+    function renderNameHint() {
+      const isTransfer = entry.type === "transfer";
+      const c = findCategory(entry.category);
+      $("#entryName").placeholder = isTransfer ? "說明（例：繳卡費）" : entry.category ? c.name + "：寫下是什麼（可不填）" : "這筆是什麼？（可以不填）";
+      const key = entry.type + "/" + entry.category;
+      if (key === nameListFor) return;
+      nameListFor = key;
+      const seen = new Set();
+      const names = [];
+      for (const r of records.slice().sort((a, b) => b.id - a.id)) {
+        if (r.type !== entry.type || (!isTransfer && r.category !== entry.category) || !r.name || seen.has(r.name)) continue;
+        seen.add(r.name);
+        names.push(r.name);
+        if (names.length >= 8) break;
+      }
+      const dl = $("#nameList");
+      dl.innerHTML = "";
+      names.forEach((n) => dl.append(el("option", { value: n })));
+    }
+    $("#entryName").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } });
+
     function renderAmount() {
+      renderNameHint();
       const c = findCategory(entry.category);
       if (entry.type === "transfer") {
         $("#amountCat").textContent = findPayment(entry.payment).icon + " → " + (entry.to ? findPayment(entry.to).icon : "❔");
