@@ -278,6 +278,18 @@
     .legend-amt { font-weight: 600; white-space: nowrap; }
     .legend-child { margin-left: 18px; font-size: 13px; color: var(--sub); padding: 4px 0 0; }
     .legend-child .legend-amt { font-weight: 400; }
+    .legend-btn {
+      width: 100%; border: none; background: none; padding: 0; text-align: left; color: inherit;
+      font-size: inherit;
+    }
+    .legend-btn.legend-child { width: calc(100% - 18px); padding-top: 4px; color: var(--sub); }
+    .legend-btn.open .legend-name { font-weight: 700; }
+    .legend-cmp, .cmp-total { text-align: right; font-size: 12px; color: var(--sub); margin-top: 3px; }
+    .cmp-total { text-align: center; font-size: 13px; margin-top: 4px; }
+    .drill { background: var(--bg); border-radius: 12px; padding: 2px 10px 6px; margin: 6px 0 4px; }
+    .drill-date { font-size: 11px; color: var(--sub); padding-top: 8px; border-top: 1px solid var(--line); }
+    .drill-date:first-child { border-top: none; }
+    .drill .rec { border-top: none; padding: 4px 0 8px; }
     .bars { width: 100%; height: auto; display: block; }
     .chart-legend { display: flex; gap: 14px; justify-content: center; font-size: 13px; color: var(--sub); margin-top: 6px; }
     .chart-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
@@ -1344,29 +1356,32 @@
     // 把紀錄照「分類 / 付款方式 / 標籤」分組加總，從大到小排
     function breakdown(recs, dim) {
       const tops = {};
-      function add(key, name, icon, amount, childKey, childName, childIcon) {
-        if (!tops[key]) tops[key] = { name, icon, total: 0, children: childKey ? {} : null };
-        tops[key].total += amount;
+      function add(r, key, name, icon, childKey, childName, childIcon) {
+        if (!tops[key]) tops[key] = { key, name, icon, total: 0, recs: [], children: childKey ? {} : null };
+        tops[key].total += r.amount;
+        tops[key].recs.push(r);
         if (childKey) {
           const kids = tops[key].children;
-          if (!kids[childKey]) kids[childKey] = { name: childName, icon: childIcon, total: 0 };
-          kids[childKey].total += amount;
+          const k = key + "/" + childKey;
+          if (!kids[k]) kids[k] = { key: k, name: childName, icon: childIcon, total: 0, recs: [] };
+          kids[k].total += r.amount;
+          kids[k].recs.push(r);
         }
       }
       for (const r of recs) {
         const c = findCategory(r.category);
         if (dim === "category") {
-          if (r.type === "expense") add("g" + c.group, c.group, groupIcons[c.group] || "📦", r.amount, c.id, c.name, c.icon);
-          else add("c" + c.id, c.name, c.icon, r.amount);
+          if (r.type === "expense") add(r, "g" + c.group, c.group, groupIcons[c.group] || "📦", c.id, c.name, c.icon);
+          else add(r, "c" + c.id, c.name, c.icon);
         } else if (dim === "payment") {
           const p = findPayment(r.payment);
-          add("p" + p.id, p.name, p.icon, r.amount);
+          add(r, "p" + p.id, p.name, p.icon);
         } else {
           const t = findTag(r.tag);
           const g = r.type === "expense" ? c.group : c.name;
           const gi = r.type === "expense" ? (groupIcons[c.group] || "📦") : c.icon;
-          if (t) add("t" + t.id, t.name, "🏷️", r.amount, g, g, gi);
-          else add("none", "沒有標籤", "▫️", r.amount);
+          if (t) add(r, "t" + t.id, t.name, "🏷️", g, g, gi);
+          else add(r, "none", "沒有標籤", "▫️");
         }
       }
       const sorted = Object.values(tops).sort((a, b) => b.total - a.total);
@@ -1408,13 +1423,36 @@
       body.append(seg([["expense", "支出"], ["income", "收入"], ["balance", "結餘"]], rep.type, (v) => { rep.type = v; renderReport(); }));
       body.append(seg([["month", "月"], ["year", "年"]], rep.range, (v) => { rep.range = v; renderReport(); }));
 
-      const recs = records.filter((r) => isYear ? r.date.startsWith(year) : monthOf(r.date) === ui.month);
-      if (rep.type === "balance") renderBalance(body, recs, isYear);
-      else renderBreakdown(body, recs.filter((r) => r.type === rep.type));
+      const inRange = (r, y, mk) => isYear ? r.date.startsWith(y) : monthOf(r.date) === mk;
+      const recs = records.filter((r) => inRange(r, year, ui.month));
+      // 上一期（上個月或去年），拿來比較
+      const prevRecs = records.filter((r) => inRange(r, String(Number(year) - 1), addMonths(ui.month, -1)));
+      if (rep.type === "balance") renderBalance(body, recs.filter((r) => r.type !== "transfer"), isYear);
+      else renderBreakdown(body, recs.filter((r) => r.type === rep.type), prevRecs.filter((r) => r.type === rep.type), isYear);
     }
 
-    function renderBreakdown(body, recs) {
+    // 「比上月多 $300」這種小字
+    function compareEl(cur, prev, word) {
+      if (!prev && !cur) return null;
+      if (!prev) return el("span", { class: "cmp" }, word + "沒有");
+      const diff = Math.round((cur - prev) * 100) / 100;
+      if (!diff) return el("span", { class: "cmp" }, "和" + word + "一樣");
+      const pct = Math.round(Math.abs(diff) / prev * 100);
+      return el("span", { class: "cmp" }, "比" + word + (diff > 0 ? "多 ▲" : "少 ▼") + "$" + money(Math.abs(diff)) + (pct ? "（" + pct + "%）" : ""));
+    }
+
+    // 報表裡點開的明細
+    function drillList(recs) {
+      const box = el("div", { class: "drill" });
+      recs.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).forEach((r) => {
+        box.append(el("div", { class: "drill-date" }, r.date.slice(5).replace("-", "/")), recordRow(r));
+      });
+      return box;
+    }
+
+    function renderBreakdown(body, recs, prevRecs, isYear) {
       const isExpense = rep.type === "expense";
+      const word = isYear ? "去年" : "上月";
       body.append(seg([["category", "依分類"], ["payment", isExpense ? "依付款方式" : "依存入帳戶"], ["tag", "依標籤"]],
         rep.dim, (v) => { rep.dim = v; renderReport(); }));
       if (!recs.length) {
@@ -1423,27 +1461,38 @@
       }
       const total = sumOf(recs);
       const items = breakdown(recs, rep.dim);
-      body.append(el("div", { class: "card" }, donut(items, total, isExpense ? "總支出" : "總收入")));
+      const prevTotals = {};
+      for (const p of breakdown(prevRecs, rep.dim)) {
+        prevTotals[p.key] = p.total;
+        (p.children || []).forEach((k) => { prevTotals[k.key] = k.total; });
+      }
+      body.append(el("div", { class: "card" }, donut(items, total, isExpense ? "總支出" : "總收入"),
+        el("div", { class: "cmp-total" }, compareEl(total, sumOf(prevRecs), word))));
 
-      const list = el("div", { class: "card" });
+      // 點一下展開／收起明細
+      const toggle = (key) => { rep.open = rep.open === key ? "" : key; renderReport(); };
+      const list = el("div", { class: "card" }, el("p", { class: "hint", style: "margin-top:0" }, "點一下項目可以看明細"));
       for (const it of items) {
         const pct = Math.round(it.total / total * 1000) / 10;
         const row = el("div", { class: "legend-row" },
-          el("div", { class: "legend-line" },
+          el("button", { class: "legend-line legend-btn" + (rep.open === it.key ? " open" : ""), onclick: () => toggle(it.key) },
             el("span", { class: "dot", style: "background:" + it.color }),
             el("span", { class: "legend-name" }, it.icon + " " + it.name),
             el("span", { class: "legend-pct" }, pct + "%"),
             el("span", { class: "legend-amt" }, "$" + money(it.total))),
-          el("div", { class: "bar thin" }, el("div", { style: "width:" + pct + "%;background:" + it.color })));
+          el("div", { class: "bar thin" }, el("div", { style: "width:" + pct + "%;background:" + it.color })),
+          el("div", { class: "legend-cmp" }, compareEl(it.total, prevTotals[it.key] || 0, word)));
         if (it.children && (it.children.length > 1 || it.children[0].name !== it.name)) {
           for (const k of it.children) {
             const kp = Math.round(k.total / it.total * 100);
-            row.append(el("div", { class: "legend-child legend-line" },
+            row.append(el("button", { class: "legend-child legend-line legend-btn" + (rep.open === k.key ? " open" : ""), onclick: () => toggle(k.key) },
               el("span", { class: "legend-name" }, k.icon + " " + k.name),
               el("span", { class: "legend-pct" }, kp + "%"),
               el("span", { class: "legend-amt" }, "$" + money(k.total))));
+            if (rep.open === k.key) row.append(drillList(k.recs));
           }
         }
+        if (rep.open === it.key) row.append(drillList(it.recs));
         list.append(row);
       }
       list.append(el("div", { class: "legend-row legend-line" },
