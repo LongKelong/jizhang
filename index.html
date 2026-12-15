@@ -336,7 +336,7 @@
       position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 90px); z-index: 30;
       transform: translateX(-50%) translateY(20px); opacity: 0; pointer-events: none;
       background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px;
-      font-size: 14px; transition: all .25s; max-width: 86%; text-align: center;
+      font-size: 14px; transition: all .25s; max-width: 86%; text-align: center; white-space: pre-line;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     .toast.has-action.show { pointer-events: auto; }
@@ -436,6 +436,7 @@
           <input id="entryName" placeholder="項目（可以不填）" maxlength="30">
           <input id="entryNote" placeholder="備註（可以不填）" maxlength="60">
         </div>
+        <button class="small-btn outline wide-btn" id="entryCopy" style="margin-top:14px">📋 複製成新的一筆（日期改成今天）</button>
       </div>
 
       <div class="keypad-area">
@@ -999,6 +1000,7 @@
       }
       entry.group = findCategory(entry.category).group || GROUPS[0];
       $("#entryDelete").style.visibility = entry.id ? "visible" : "hidden";
+      $("#entryCopy").style.display = entry.id ? "" : "none";
       renderEntry();
       sheet.classList.add("open");
       document.body.classList.add("no-scroll");
@@ -1296,6 +1298,22 @@
       $("#amountVal").className = "amount-val " + entry.type;
     }
 
+    // 記完一筆支出後檢查預算：超支、或快用完（90% 以上）就提醒
+    function budgetWarning(rec) {
+      const mk = monthOf(rec.date);
+      const monthEx = records.filter((r) => r.type === "expense" && monthOf(r.date) === mk);
+      const g = findCategory(rec.category).group;
+      const gBudget = budget.groups[g] || 0;
+      const gSpent = sumOf(monthEx.filter((r) => findCategory(r.category).group === g));
+      const spent = sumOf(monthEx);
+      const when = mk === monthOf(today()) ? "本月" : Number(mk.slice(5)) + " 月";
+      if (gBudget > 0 && gSpent > gBudget) return "⚠️ " + when + g + "預算超支 $" + money(gSpent - gBudget);
+      if (budget.total > 0 && spent > budget.total) return "⚠️ " + when + "總預算超支 $" + money(spent - budget.total);
+      if (gBudget > 0 && gSpent >= gBudget * 0.9) return "⚠️ " + when + g + "預算只剩 $" + money(gBudget - gSpent);
+      if (budget.total > 0 && spent >= budget.total * 0.9) return "⚠️ " + when + "總預算只剩 $" + money(budget.total - spent);
+      return "";
+    }
+
     function saveEntry() {
       const amount = calc(entry.expr);
       if (!Number.isFinite(amount) || amount <= 0) { toast("請先輸入金額"); return; }
@@ -1305,18 +1323,21 @@
         date: entry.date, amount: amount,
         name: $("#entryName").value.trim(), note: $("#entryNote").value.trim()
       };
+      let msg;
       if (entry.id) {
         Object.assign(records.find((r) => r.id === entry.id), data);
-        toast("已更新");
+        msg = "已更新";
       } else {
         records.push(Object.assign({ id: newId() }, data));
         lastPick[entry.type] = { category: entry.category, payment: entry.payment };
         store("lastPick", lastPick);
         // 選了標籤 → 之後的新紀錄也自動套用（出國時很方便）；選「不加標籤」就停止
         setCurrentTag(entry.tag);
-        toast((entry.type === "income" ? "已記一筆收入 $" : "已記一筆 $") + money(amount));
+        msg = (entry.type === "income" ? "已記一筆收入 $" : "已記一筆 $") + money(amount);
       }
       saveRecords();
+      const warn = data.type === "expense" ? budgetWarning(data) : "";
+      toast(warn ? msg + "\n" + warn : msg, null, warn ? 4500 : 0);
       if (!ui.search) ui.month = monthOf(data.date);
       closeEntry();
       renderAll();
@@ -1331,6 +1352,15 @@
         renderAll();
         undoToast("已刪除一筆紀錄", () => { records.push(removed); saveRecords(); });
       });
+    });
+    // 複製：同樣的內容變成一筆新的，日期改成今天，改好再按儲存
+    $("#entryCopy").addEventListener("click", () => {
+      entry.id = null;
+      entry.date = today();
+      $("#entryDelete").style.visibility = "hidden";
+      $("#entryCopy").style.display = "none";
+      renderDate();
+      toast("已複製，確認金額後按「儲存」");
     });
     document.querySelectorAll("#typeSeg button").forEach((b) => b.addEventListener("click", () => setEntryType(b.dataset.type)));
     $("#sheetClose").addEventListener("click", closeEntry);
