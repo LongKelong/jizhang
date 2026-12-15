@@ -368,6 +368,8 @@
     }
     .lock-keys button.ok { background: var(--accent); color: #fff; font-size: 16px; font-weight: 700; }
     .lock-keys button:disabled { opacity: .4; }
+    .lock-bio { width: 100%; margin-bottom: 10px; }
+    .lock-bio[hidden] { display: none; }
     .pw-row { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
     .pw-row input { width: 100%; }
     .confirm-box { background: var(--expense-soft); border-radius: 12px; padding: 12px; margin-top: 10px; }
@@ -531,6 +533,7 @@
       <div class="lock-dots" id="lockDots"></div>
       <div class="lock-msg" id="lockMsg"></div>
       <div class="lock-keys" id="lockKeys"></div>
+      <button class="small-btn lock-bio" id="lockBio" hidden>👤 用 Face ID／指紋解鎖</button>
       <button class="text-btn" id="lockAlt">忘記密碼</button>
     </div>
   </div>
@@ -2753,12 +2756,68 @@
     function lockFails() { const f = load("lockFails", null); return isObj(f) ? f : { n: 0, until: 0 }; }
     function lockWait() { return Math.max(0, lockFails().until - Date.now()); }
 
+    // ---------- Face ID／指紋（WebAuthn 通行密鑰，只在這支手機上驗證）----------
+    const canBio = canCrypto && !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+    let bioOK = false;          // 這支手機有沒有 Face ID／指紋
+    if (canBio && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+      PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then((v) => {
+        bioOK = !!v;
+        if (ui.view === "settings" && !lockUI.mode) renderSettings();
+        if (lockUI.mode === "unlock") drawLock($("#lockMsg").textContent);
+      }).catch(() => {});
+    }
+    const b64url = (bytes) => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    async function bioRegister() {
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: randomBytes(32),
+        rp: { name: "我的記帳本" },
+        user: { id: randomBytes(16), name: "記帳本", displayName: "我的記帳本" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+        attestation: "none", timeout: 60000
+      } });
+      if (!cred) throw new Error("沒有建立");
+      lockCfg.bio = { id: b64(new Uint8Array(cred.rawId)) };
+      store("lock", lockCfg);
+    }
+    // 成功回傳 true。會檢查：是這次的挑戰、是這個網站、真的有驗證到本人
+    async function bioCheck() {
+      const challenge = randomBytes(32);
+      const a = await navigator.credentials.get({ publicKey: {
+        challenge, userVerification: "required", timeout: 60000,
+        allowCredentials: [{ type: "public-key", id: unb64(lockCfg.bio.id), transports: ["internal"] }]
+      } });
+      if (!a) return false;
+      const cd = JSON.parse(new TextDecoder().decode(a.response.clientDataJSON));
+      const ad = new Uint8Array(a.response.authenticatorData);
+      return cd.type === "webauthn.get" && cd.challenge === b64url(challenge) && cd.origin === location.origin &&
+        ad.length > 32 && (ad[32] & 0x04) !== 0 && b64(new Uint8Array(a.rawId)) === lockCfg.bio.id;
+    }
+    let bioBusy = false;
+    async function tryBio(auto) {
+      if (bioBusy || lockUI.mode !== "unlock" || !lockCfg || !lockCfg.bio) return;
+      bioBusy = true;
+      let good = false;
+      try { good = await bioCheck(); } catch (e) { good = false; }
+      bioBusy = false;
+      if (lockUI.mode !== "unlock") return;
+      if (good) {
+        localStorage.removeItem("lockFails");
+        unlocked = true;
+        closeLock();
+        return;
+      }
+      drawLock(auto ? "" : "沒有辨識成功，可以再試一次或輸入密碼");
+    }
+    $("#lockBio").addEventListener("click", () => tryBio(false));
+
     // mode：unlock 解鎖、check 確認舊密碼、new 設新密碼、confirm 再輸入一次
     function openLock(mode, done) {
       lockUI.mode = mode; lockUI.pin = ""; lockUI.done = done || null; lockUI.forgetArmed = false;
       if (mode === "unlock") { unlocked = false; document.body.classList.add("locked"); }
       $("#lock").hidden = false;
       drawLock("");
+      if (mode === "unlock" && lockCfg && lockCfg.bio) setTimeout(() => tryBio(true), 300);   // 自動跳出 Face ID
     }
     function closeLock() {
       $("#lock").hidden = true;
@@ -2782,6 +2841,7 @@
           "aria-label": k === "⌫" ? "刪除一個數字" : k, onclick: () => lockKey(k)
         }, k));
       }
+      $("#lockBio").hidden = !(lockUI.mode === "unlock" && lockCfg && lockCfg.bio && canBio);
       const alt = $("#lockAlt");
       alt.classList.toggle("danger", lockUI.forgetArmed);
       alt.textContent = lockUI.mode === "unlock" ? (lockUI.forgetArmed ? "確定清除所有資料？再按一次" : "忘記密碼") : "取消";
@@ -2804,7 +2864,9 @@
         if (pin !== lockUI.first) { lockUI.mode = "new"; drawLock("兩次不一樣，請重新設定"); return; }
         lockUI.busy = true; drawLock("");
         const salt = randomBytes(16);
-        lockCfg = { salt: b64(salt), hash: await pinHash(pin, salt, LOCK_ITER), iter: LOCK_ITER, after: lockCfg ? lockCfg.after : 1 };
+        const keep = lockCfg || {};
+        lockCfg = { salt: b64(salt), hash: await pinHash(pin, salt, LOCK_ITER), iter: LOCK_ITER, after: keep.after === undefined ? 1 : keep.after };
+        if (keep.bio) lockCfg.bio = keep.bio;          // 改密碼不影響 Face ID
         store("lock", lockCfg);
         lockUI.busy = false;
         const done = lockUI.done;
@@ -2865,12 +2927,37 @@
           selectOf([[0, "一離開就鎖"], [1, "1 分鐘"], [5, "5 分鐘"], [15, "15 分鐘"]], lockCfg.after, (v) => {
             lockCfg.after = Number(v); store("lock", lockCfg); toast("已更新");
           })),
+        bioRow(),
         el("div", { class: "btn-row" },
           el("button", { class: "small-btn outline", onclick: () => openLock("check", () => openLock("new", renderSettings)) }, "更改密碼"),
           el("button", { class: "small-btn danger", onclick: () => openLock("check", () => {
             lockCfg = null; localStorage.removeItem("lock"); unlocked = true; toast("已關閉密碼鎖"); renderSettings();
           }) }, "關閉密碼鎖")));
       return wrap;
+    }
+    function bioRow() {
+      if (!canBio || !bioOK) {
+        return el("p", { class: "hint" }, "這支手機或瀏覽器不支援 Face ID／指紋解鎖。iPhone 請用 Safari 打開（或從加到主畫面的 App 打開）。");
+      }
+      if (lockCfg.bio) {
+        const off = el("button", { class: "text-btn danger" }, "關閉");
+        off.addEventListener("click", () => twoTap(off, "確定？", () => {
+          delete lockCfg.bio; store("lock", lockCfg); toast("已關閉 Face ID／指紋解鎖"); renderSettings();
+        }));
+        return el("div", { class: "manage-row" }, el("span", { style: "flex:1" }, "👤 Face ID／指紋解鎖：已開啟"), off);
+      }
+      const on = el("button", { class: "small-btn" }, "開啟");
+      on.addEventListener("click", async () => {
+        on.disabled = true;
+        try {
+          await bioRegister();
+          toast("已開啟 Face ID／指紋解鎖");
+        } catch (e) {
+          toast(e && e.name === "NotAllowedError" ? "已取消" : "這支手機沒辦法開啟 Face ID／指紋解鎖");
+        }
+        renderSettings();
+      });
+      return el("div", { class: "manage-row" }, el("span", { style: "flex:1" }, "👤 Face ID／指紋解鎖"), on);
     }
     function lockNow() { if (lockCfg && unlocked) openLock("unlock"); }
 
