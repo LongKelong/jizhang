@@ -135,6 +135,7 @@
     }
     .chip.selected { border-color: var(--accent); background: var(--accent-soft); }
     .chip.add { border-style: dashed; color: var(--sub); }
+    .chip:disabled { opacity: .35; cursor: default; }
     .chip.editing, .cat.editing { border-style: dashed; border-color: var(--expense); color: var(--expense); }
     .armed { background: var(--expense) !important; border-color: var(--expense) !important; color: var(--on-accent) !important; }
 
@@ -208,12 +209,14 @@
       margin: 0 auto; min-height: 0;
     }
     .sheet-top {
-      display: grid; grid-template-columns: 96px 1fr 96px; align-items: center; gap: 6px;
+      display: grid; grid-template-columns: 64px 1fr 64px; align-items: center; gap: 6px;
       padding: calc(env(safe-area-inset-top) + 6px) 12px 6px;
     }
     .sheet-top .seg { margin: 0; }
     #typeSeg button.active[data-type="expense"] { color: var(--expense); }
     #typeSeg button.active[data-type="income"] { color: var(--income); }
+    #typeSeg button.active[data-type="transfer"] { color: var(--accent); }
+    .amount-val.transfer, .rec-amt.transfer { color: var(--sub); }
     #entryDelete { justify-self: end; white-space: nowrap; border-radius: 8px; }
     .sheet-scroll { flex: 1; overflow-y: auto; padding: 4px 16px 12px; -webkit-overflow-scrolling: touch; }
     .sec-head { display: flex; justify-content: space-between; align-items: center; margin: 10px 2px 6px; }
@@ -298,6 +301,8 @@
 
     /* ========== 預算 ========== */
     .budget-big { font-size: 26px; font-weight: 700; margin: 4px 0; }
+    .acc-total-label { font-size: 13px; color: var(--sub); }
+    .init-input { flex: 0 0 84px !important; width: 84px; text-align: right; padding: 8px !important; }
     .budget-line { display: flex; justify-content: space-between; font-size: 13px; color: var(--sub); margin-top: 6px; }
     .budget-row { padding: 10px 0; border-top: 1px solid var(--line); }
     .budget-row:first-of-type { border-top: none; }
@@ -395,20 +400,23 @@
         <div class="seg" id="typeSeg">
           <button data-type="expense">支出</button>
           <button data-type="income">收入</button>
+          <button data-type="transfer">轉帳</button>
         </div>
         <button class="text-btn danger" id="entryDelete">刪除</button>
       </div>
 
       <div class="sheet-scroll">
-        <div class="sec-head">
-          <span class="label">分類</span>
-          <button class="text-btn" id="editCat">編輯</button>
-        </div>
-        <div id="catArea"></div>
-        <div class="inline-form" id="newCat">
-          <input id="newCatIcon" class="icon-input" placeholder="🙂" maxlength="4">
-          <input id="newCatName" placeholder="分類名稱" maxlength="8">
-          <button class="small-btn" id="newCatSave">加入</button>
+        <div id="catSection">
+          <div class="sec-head">
+            <span class="label">分類</span>
+            <button class="text-btn" id="editCat">編輯</button>
+          </div>
+          <div id="catArea"></div>
+          <div class="inline-form" id="newCat">
+            <input id="newCatIcon" class="icon-input" placeholder="🙂" maxlength="4">
+            <input id="newCatName" placeholder="分類名稱" maxlength="8">
+            <button class="small-btn" id="newCatSave">加入</button>
+          </div>
         </div>
 
         <div class="sec-head">
@@ -422,14 +430,22 @@
           <button class="small-btn" id="newPaySave">加入</button>
         </div>
 
-        <div class="sec-head">
-          <span class="label">標籤（例如一趟旅行，可以不選）</span>
-          <button class="text-btn" id="editTag">編輯</button>
+        <div id="toSection">
+          <div class="sec-head"><span class="label">轉到哪個帳戶</span></div>
+          <div class="chip-row" id="toRow"></div>
+          <p class="hint">例如：從郵局繳信用卡費、提款到現金。轉帳不算收入也不算支出。</p>
         </div>
-        <div class="chip-row" id="tagRow"></div>
-        <div class="inline-form" id="newTag">
-          <input id="newTagName" placeholder="例如：2026 日本旅遊" maxlength="16">
-          <button class="small-btn" id="newTagSave">加入</button>
+
+        <div id="tagSection">
+          <div class="sec-head">
+            <span class="label">標籤（例如一趟旅行，可以不選）</span>
+            <button class="text-btn" id="editTag">編輯</button>
+          </div>
+          <div class="chip-row" id="tagRow"></div>
+          <div class="inline-form" id="newTag">
+            <input id="newTagName" placeholder="例如：2026 日本旅遊" maxlength="16">
+            <button class="small-btn" id="newTagSave">加入</button>
+          </div>
         </div>
 
         <div class="field-row">
@@ -660,8 +676,10 @@
         if (!r.date) r.date = dateText(new Date(r.id));
         if (!r.note) r.note = "";
         if (!r.name) r.name = "";
-        if (!r.category) r.category = r.type === "income" ? "other-in" : "other";
+        if (!r.category && r.type !== "transfer") r.category = r.type === "income" ? "other-in" : "other";
+        if (!r.category) r.category = "";
         if (!r.payment) r.payment = "";
+        if (!r.to) r.to = "";                                   // 轉帳：轉到哪個帳戶
         if (!r.tag) r.tag = "";
         r.amount = Number(r.amount) || 0;
         if (r.id > lastId) lastId = r.id;
@@ -683,7 +701,9 @@
       return payments.find((p) => p.id === id) || { id: "", name: "未指定", icon: "❔" };
     }
     function findTag(id) { return tags.find((t) => t.id === id) || null; }
-    function countUsed(field, id) { return records.filter((r) => r[field] === id).length; }
+    function countUsed(field, id) {
+      return records.filter((r) => r[field] === id || (field === "payment" && r.to === id)).length;
+    }
 
     // =====================================================================
     // 3. 固定收支：每個月自動幫你記（例如房租、訂閱、薪水）
@@ -866,11 +886,24 @@
       const c = findCategory(r.category);
       const p = findPayment(r.payment);
       const t = findTag(r.tag);
-      const text = [r.name, r.note, c.name, c.group, p.name, t ? t.name : "", String(r.amount), r.date].join(" ");
+      const extra = r.type === "transfer" ? "轉帳 " + findPayment(r.to).name : c.name + " " + c.group;
+      const text = [r.name, r.note, extra, p.name, t ? t.name : "", String(r.amount), r.date].join(" ");
       return text.toLowerCase().includes(q);
     }
 
     function recordRow(r) {
+      if (r.type === "transfer") {
+        const from = findPayment(r.payment), to = findPayment(r.to);
+        const subs = [from.icon + from.name + " → " + to.icon + to.name];
+        if (r.recurring) subs.push("🔁固定");
+        if (r.note) subs.push(r.note);
+        return el("button", { class: "rec", onclick: () => openEntry(r), "aria-label": "轉帳 " + money(r.amount) + " 元，點一下修改" },
+          el("span", { class: "rec-icon" }, "🔁"),
+          el("span", { class: "rec-main" },
+            el("span", { class: "rec-name" }, r.name || "轉帳"),
+            el("small", {}, subs.join("・"))),
+          el("span", { class: "rec-amt transfer" }, "$" + money(r.amount)));
+      }
       const c = findCategory(r.category);
       const p = findPayment(r.payment);
       const t = findTag(r.tag);
@@ -982,7 +1015,7 @@
 
       if (rec) {
         entry = {
-          id: rec.id, type: rec.type, category: rec.category, payment: rec.payment, tag: rec.tag,
+          id: rec.id, type: rec.type, category: rec.category, payment: rec.payment, to: rec.to || "", tag: rec.tag,
           date: rec.date, expr: String(rec.amount)
         };
         $("#entryName").value = rec.name;
@@ -993,7 +1026,7 @@
         entry = {
           id: null, type: "expense", category: cat,
           payment: payments.some((p) => p.id === pick.payment) ? pick.payment : (payments[0] ? payments[0].id : ""),
-          tag: currentTag, date: today(), expr: ""
+          to: "", tag: currentTag, date: today(), expr: ""
         };
         $("#entryName").value = "";
         $("#entryNote").value = "";
@@ -1014,8 +1047,20 @@
 
     function setEntryType(type) {
       if (entry.type === type) return;
+      const wasTransfer = entry.type === "transfer";
       entry.type = type;
       const pick = lastPick[type] || {};
+      if (type === "transfer") {
+        const ok = (id) => payments.some((p) => p.id === id);
+        if (ok(pick.payment)) entry.payment = pick.payment;
+        if (!ok(entry.payment)) entry.payment = payments[0] ? payments[0].id : "";
+        entry.to = ok(pick.to) && pick.to !== entry.payment ? pick.to
+          : ((payments.find((p) => p.id !== entry.payment) || {}).id || "");
+        entry.tag = "";
+        renderEntry();
+        return;
+      }
+      if (wasTransfer) entry.tag = currentTag;
       const cat = categories.some((c) => c.id === pick.category && c.type === type) ? pick.category : (firstCategory(type) || {}).id || "";
       entry.category = cat;
       entry.group = findCategory(cat).group || GROUPS[0];
@@ -1026,7 +1071,12 @@
 
     function renderEntry() {
       document.querySelectorAll("#typeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.type === entry.type));
-      $("#payLabel").textContent = entry.type === "expense" ? "付款方式" : "存入哪裡";
+      const isTransfer = entry.type === "transfer";
+      $("#payLabel").textContent = isTransfer ? "從哪個帳戶" : entry.type === "expense" ? "付款方式" : "存入哪裡";
+      $("#catSection").style.display = isTransfer ? "none" : "";
+      $("#tagSection").style.display = isTransfer ? "none" : "";
+      $("#toSection").style.display = isTransfer ? "" : "none";
+      $("#entryName").placeholder = isTransfer ? "說明（例：繳卡費）" : "項目（可以不填）";
       renderCategories();
       renderPayments();
       renderTags();
@@ -1120,15 +1170,19 @@
               payments = payments.filter((x) => x.id !== p.id);
               savePayments();
               if (entry.payment === p.id) entry.payment = payments[0] ? payments[0].id : "";
+              if (entry.to === p.id) entry.to = "";
               renderPayments();
+              renderAmount();
             });
             return;
           }
           entry.payment = p.id;
           renderPayments();
+          renderAmount();
         });
         row.append(btn);
       }
+      renderTo();
       row.append(el("button", {
         class: "chip add",
         onclick: () => {
@@ -1136,6 +1190,19 @@
           if ($("#newPay").classList.contains("open")) $("#newPayName").focus();
         }
       }, "＋ 新增付款方式"));
+    }
+
+    // 轉帳：轉到哪個帳戶
+    function renderTo() {
+      const row = $("#toRow");
+      row.innerHTML = "";
+      for (const p of payments) {
+        row.append(el("button", {
+          class: "chip" + (p.id === entry.to ? " selected" : ""),
+          disabled: p.id === entry.payment,
+          onclick: () => { entry.to = p.id; renderTo(); renderAmount(); }
+        }, p.icon + " " + p.name));
+      }
     }
 
     $("#newPaySave").addEventListener("click", () => {
@@ -1290,7 +1357,11 @@
 
     function renderAmount() {
       const c = findCategory(entry.category);
-      $("#amountCat").textContent = entry.category ? c.icon + " " + c.name : "請選分類";
+      if (entry.type === "transfer") {
+        $("#amountCat").textContent = findPayment(entry.payment).icon + " → " + (entry.to ? findPayment(entry.to).icon : "❔");
+      } else {
+        $("#amountCat").textContent = entry.category ? c.icon + " " + c.name : "請選分類";
+      }
       const v = calc(entry.expr);
       const hasOp = /[+−×÷]/.test(entry.expr);
       $("#amountExpr").textContent = hasOp ? entry.expr : "";
@@ -1317,9 +1388,14 @@
     function saveEntry() {
       const amount = calc(entry.expr);
       if (!Number.isFinite(amount) || amount <= 0) { toast("請先輸入金額"); return; }
-      if (!categories.some((c) => c.id === entry.category)) { toast("請先選一個分類"); return; }
+      const isTransfer = entry.type === "transfer";
+      if (isTransfer) {
+        const ok = (id) => payments.some((p) => p.id === id);
+        if (!ok(entry.payment) || !ok(entry.to) || entry.payment === entry.to) { toast("請選兩個不同的帳戶"); return; }
+      } else if (!categories.some((c) => c.id === entry.category)) { toast("請先選一個分類"); return; }
       const data = {
-        type: entry.type, category: entry.category, payment: entry.payment, tag: entry.tag,
+        type: entry.type, category: isTransfer ? "" : entry.category, payment: entry.payment,
+        to: isTransfer ? entry.to : "", tag: isTransfer ? "" : entry.tag,
         date: entry.date, amount: amount,
         name: $("#entryName").value.trim(), note: $("#entryNote").value.trim()
       };
@@ -1329,11 +1405,12 @@
         msg = "已更新";
       } else {
         records.push(Object.assign({ id: newId() }, data));
-        lastPick[entry.type] = { category: entry.category, payment: entry.payment };
+        lastPick[entry.type] = isTransfer ? { payment: entry.payment, to: entry.to } : { category: entry.category, payment: entry.payment };
         store("lastPick", lastPick);
         // 選了標籤 → 之後的新紀錄也自動套用（出國時很方便）；選「不加標籤」就停止
-        setCurrentTag(entry.tag);
-        msg = (entry.type === "income" ? "已記一筆收入 $" : "已記一筆 $") + money(amount);
+        if (!isTransfer) setCurrentTag(entry.tag);
+        msg = isTransfer ? "已記一筆轉帳 $" + money(amount)
+          : (entry.type === "income" ? "已記一筆收入 $" : "已記一筆 $") + money(amount);
       }
       saveRecords();
       const warn = data.type === "expense" ? budgetWarning(data) : "";
@@ -1450,8 +1527,9 @@
       const isYear = rep.range === "year";
       const year = ui.month.slice(0, 4);
       body.append(topNav(isYear ? year + " 年" : monthTitle(ui.month), isYear ? 12 : 1));
-      body.append(seg([["expense", "支出"], ["income", "收入"], ["balance", "結餘"]], rep.type, (v) => { rep.type = v; renderReport(); }));
+      body.append(seg([["expense", "支出"], ["income", "收入"], ["balance", "結餘"], ["account", "帳戶"]], rep.type, (v) => { rep.type = v; renderReport(); }));
       body.append(seg([["month", "月"], ["year", "年"]], rep.range, (v) => { rep.range = v; renderReport(); }));
+      if (rep.type === "account") { renderAccounts(body, isYear, year); return; }
 
       const inRange = (r, y, mk) => isYear ? r.date.startsWith(y) : monthOf(r.date) === mk;
       const recs = records.filter((r) => inRange(r, year, ui.month));
@@ -1529,6 +1607,66 @@
         el("strong", { class: "legend-name" }, "合計"),
         el("strong", { class: "legend-amt" }, "$" + money(total))));
       body.append(list);
+    }
+
+    // 帳戶：每個帳戶到這段期間結束時剩多少錢，以及這段期間流進流出多少
+    function renderAccounts(body, isYear, year) {
+      const start = isYear ? year + "-01-01" : ui.month + "-01";
+      const end = isYear ? year + "-12-31" : ui.month + "-" + pad(daysInMonth(ui.month));
+      const acc = {};
+      const get = (id) => {
+        const key = payments.some((p) => p.id === id) ? id : "";
+        if (!acc[key]) {
+          const p = payments.find((x) => x.id === key);
+          acc[key] = { id: key, bal: p ? Number(p.initial) || 0 : 0, inflow: 0, outflow: 0, used: false };
+        }
+        return acc[key];
+      };
+      payments.forEach((p) => get(p.id));
+      for (const r of records) {
+        if (r.date > end) continue;
+        const inPeriod = r.date >= start;
+        const move = (id, amount) => {
+          const a = get(id);
+          a.bal += amount;
+          a.used = true;
+          if (inPeriod) { if (amount > 0) a.inflow += amount; else a.outflow -= amount; }
+        };
+        if (r.type === "income") move(r.payment, r.amount);
+        else if (r.type === "expense") move(r.payment, -r.amount);
+        else if (r.type === "transfer") { move(r.payment, -r.amount); move(r.to, r.amount); }
+      }
+      const list = Object.values(acc).filter((a) => a.id || a.used);
+      const total = list.reduce((s, a) => s + a.bal, 0);
+      const endText = isYear ? year + " 年底" : end.slice(5).replace("-", "/");
+      const word = isYear ? "今年" : "本月";
+
+      body.append(el("div", { class: "card" },
+        el("div", { class: "acc-total-label" }, "所有帳戶合計（到 " + endText + "）"),
+        el("div", { class: "budget-big" + (total < 0 ? " expense" : "") }, signed(total)),
+        payments.some((p) => Number(p.initial))
+          ? null
+          : el("p", { class: "hint", style: "margin-bottom:0" }, "到「設定 → 帳戶與付款方式」填上每個帳戶的起始餘額，這裡的數字才會跟真的一樣。")));
+
+      const toggle = (key) => { rep.open = rep.open === key ? "" : key; renderReport(); };
+      const card = el("div", { class: "card" }, el("p", { class: "hint", style: "margin-top:0" }, "點一下帳戶可以看" + word + "的明細。信用卡是負的，代表還沒繳的金額。"));
+      for (const a of list) {
+        const p = findPayment(a.id);
+        const key = "a" + a.id;
+        const row = el("div", { class: "legend-row" },
+          el("button", { class: "legend-line legend-btn" + (rep.open === key ? " open" : ""), onclick: () => toggle(key) },
+            el("span", { class: "legend-name" }, p.icon + " " + p.name),
+            el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))),
+          el("div", { class: "legend-cmp" }, word + " 流入 $" + money(a.inflow) + "・流出 $" + money(a.outflow)));
+        if (rep.open === key) {
+          const keyOf = (id) => (payments.some((x) => x.id === id) ? id : "");
+          const recs = records.filter((r) => r.date >= start && r.date <= end &&
+            (keyOf(r.payment) === a.id || (r.type === "transfer" && keyOf(r.to) === a.id)));
+          row.append(recs.length ? drillList(recs) : el("p", { class: "hint" }, "這段期間沒有紀錄"));
+        }
+        card.append(row);
+      }
+      body.append(card);
     }
 
     // 結餘：每天（或每月）的支出和收入長條圖
@@ -1682,6 +1820,7 @@
         value: item.name, maxlength: "16", "aria-label": "名稱",
         onchange: (e) => { const v = e.target.value.trim(); if (v) item.name = v; opts.save(); renderSettings(); }
       }));
+      if (opts.extra) row.append(opts.extra);
       const del = el("button", { class: "small-btn danger" }, "刪除");
       del.addEventListener("click", () => {
         const used = opts.used();
@@ -1813,7 +1952,7 @@
 
       // 表單
       const isTransfer = rf.type === "transfer";
-      const typeSel = selectOf([["expense", "支出"], ["income", "收入"]], rf.type, (v) => {
+      const typeSel = selectOf([["expense", "支出"], ["income", "收入"], ["transfer", "轉帳"]], rf.type, (v) => {
         rf.type = v;
         rf.category = v === "income" ? "salary" : "rent";
         renderSettings();
@@ -1946,6 +2085,11 @@
           continue;
         }
         payBody.append(manageRow(p, {
+          extra: el("input", {
+            class: "init-input", type: "number", inputmode: "decimal", placeholder: "起始餘額",
+            value: p.initial ? String(p.initial) : "", "aria-label": p.name + "起始餘額",
+            onchange: (e) => { const v = Math.round(Number(e.target.value) * 100) / 100 || 0; if (v) p.initial = v; else delete p.initial; savePayments(); }
+          }),
           icon: true, save: savePayments, list: () => payments, used: () => countUsed("payment", p.id),
           remove: () => { payments = payments.filter((x) => x.id !== p.id); savePayments(); }
         }));
@@ -1961,7 +2105,12 @@
           renderSettings();
         }
       }, "加入")));
-      body.append(section("payments", "💳 付款方式管理", payBody));
+      if (!paySorting) {
+        payBody.insertBefore(el("p", { class: "hint" },
+          "右邊的數字是「起始餘額」：開始用記帳本那天，帳戶裡有多少錢。信用卡如果有還沒繳的，就填負數（例如 -3000）。填了之後，報表的「帳戶」就能看到每個帳戶現在剩多少。"),
+        payBody.children[1]);
+      }
+      body.append(section("payments", "💳 帳戶與付款方式", payBody));
 
       // ---- 標籤管理 ----
       const tagBody = el("div", {});
