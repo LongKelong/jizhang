@@ -1,7 +1,7 @@
 // 讓記帳本沒有網路也能打開。
 // 有網路時拿最新版（改了程式重新打開就看得到）；
 // 沒網路或網路太慢（超過 3 秒）就先用存在手機裡的版本，不讓你一直等。
-const CACHE = "jizhang-v14";
+const CACHE = "jizhang-v15";
 const FILES = ["./", "./index.html", "./manifest.json", "./icon.svg", "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {

@@ -346,6 +346,13 @@
     .asset-sum b { font-size: 18px; }
     .asset-book { font-size: 12px; color: var(--sub); margin-left: 4px; font-weight: 400; }
     .asset-out { opacity: .75; }
+    .asset-line { display: flex; align-items: center; gap: 8px; }
+    .asset-line .legend-btn { flex: 1; min-width: 0; }
+    .fix-btn { flex: none; font-size: 13px; white-space: nowrap; }
+    .fix-box { margin-top: 8px; padding: 10px; border-radius: 12px; background: var(--chip); }
+    .fix-box .label { font-size: 13px; color: var(--sub); }
+    .fix-row { display: flex; gap: 8px; margin-top: 6px; }
+    .fix-row input { flex: 1; min-width: 0; }
     .asset-check { width: 22px; height: 22px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
     label.legend-line { cursor: pointer; }
     .money-link { font-size: 13px; color: var(--accent); margin-top: 6px; }
@@ -1441,6 +1448,18 @@
       }
       return out;
     }
+    let assetFix = "";        // 總資產頁：正在對帳的帳戶（帳本 id/帳戶 id）
+    // 對帳：改起始餘額，讓「現在」的餘額變成存摺上的數字
+    function setBalanceNow(bookId, payId, diff) {
+      const fix = (list) => {
+        const p = list.find((x) => x.id === payId);
+        if (!p) return;
+        const v = Math.round(((Number(p.initial) || 0) + diff) * 100) / 100;
+        if (v) p.initial = v; else delete p.initial;
+      };
+      if (bookId === currentBook) { fix(payments); savePayments(); }
+      else { const list = readBook(bookId).payments; fix(list); store(bookKey(bookId, "payments"), list); }
+    }
     const ASSET_GROUPS = [["bank", "🏦 銀行存款"], ["cash", "💵 現金"], ["card", "💳 信用卡（還沒繳的是負的）"]];
     function renderAssets() {
       const body = $("#assetsBody");
@@ -1468,19 +1487,45 @@
 
       // 依種類：銀行存款、現金、信用卡
       const goBook = (b) => { switchBook(b.id); rep.type = "account"; rep.range = "month"; ui.month = monthOf(today()); show("report"); };
-      const row = (a, showBook) => el("div", { class: "legend-row" },
-        el("button", { class: "legend-line legend-btn", onclick: () => goBook(a.book) },
-          el("span", { class: "legend-name" }, a.pay.icon + " " + a.pay.name, showBook ? el("span", { class: "asset-book" }, a.book.icon + " " + a.book.name) : null),
-          el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))));
+      const row = (a, showBook) => {
+        const key = a.book.id + "/" + a.pay.id;
+        const open = assetFix === key;
+        const r = el("div", { class: "legend-row" },
+          el("div", { class: "asset-line" },
+            el("button", { class: "legend-line legend-btn", onclick: () => goBook(a.book) },
+              el("span", { class: "legend-name" }, a.pay.icon + " " + a.pay.name, showBook ? el("span", { class: "asset-book" }, a.book.icon + " " + a.book.name) : null),
+              el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))),
+            a.pay.id ? el("button", { class: "text-btn fix-btn", "aria-label": "對帳：" + a.pay.name,
+              onclick: () => { assetFix = open ? "" : key; renderAssets(); } }, open ? "取消" : "對帳") : null));
+        if (open) {
+          const inp = el("input", { type: "number", inputmode: "decimal", placeholder: a.kind === "card" ? "還沒繳的填負數，例如 -3000" : "例如 20000",
+            "aria-label": a.pay.name + "現在的金額" });
+          const save = () => {
+            if (inp.value.trim() === "" || !Number.isFinite(Number(inp.value))) { inp.focus(); return; }
+            const target = Math.round(Number(inp.value) * 100) / 100;
+            setBalanceNow(a.book.id, a.pay.id, target - a.bal);
+            assetFix = "";
+            toast(a.pay.name + " 已對好：$" + money(target));
+            renderAll();
+          };
+          inp.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+          r.append(el("div", { class: "fix-box" },
+            el("span", { class: "label" }, a.pay.name + "現在" + (a.kind === "card" ? "欠多少？（負數）" : "有多少錢？")),
+            el("div", { class: "fix-row" }, inp, el("button", { class: "small-btn", onclick: save }, "儲存")),
+            el("p", { class: "hint", style: "margin:4px 0 0" }, "照存摺或網銀上現在的數字填，之前記的紀錄都不會動。")));
+          setTimeout(() => inp.focus(), 0);
+        }
+        return r;
+      };
       const many = books.filter(inTotal).length > 1;
       for (const [k, title] of ASSET_GROUPS) {
-        const list = inc.filter((a) => a.kind === k && (a.used || k === "bank"));
+        const list = inc.filter((a) => a.kind === k && (a.pay.id || a.used));
         if (!list.length) continue;
         const card = el("div", { class: "card" },
           el("div", { class: "asset-sum" }, el("h3", {}, title), el("b", { class: sum(list) < 0 ? "expense" : "" }, signed(sum(list)))));
         list.forEach((a) => card.append(row(a, many)));
         if (k === "bank" && !list.some((a) => Number(a.pay.initial))) {
-          card.append(el("p", { class: "hint", style: "margin-bottom:0" }, "每個銀行帳戶只要在「設定 → 💳 帳戶與付款方式」填一次現在的餘額，之後記帳會自己加減。"));
+          card.append(el("p", { class: "hint", style: "margin-bottom:0" }, "按帳戶旁邊的「對帳」，輸入存摺上現在有多少錢，之後記帳會自己加減。"));
         }
         body.append(card);
       }
