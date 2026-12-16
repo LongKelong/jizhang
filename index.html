@@ -350,7 +350,8 @@
     .legend-row.acc-child { border-top: none; padding-top: 4px; }
     .bank-left { font-size: 12px; color: var(--sub); text-align: right; margin: 2px 0 4px; }
     .bank-left b { color: var(--text); }
-    .add-card-btn { font-size: 13px; margin: 2px 0 10px 18px; }
+    .add-card-row { display: flex; gap: 14px; margin: 2px 0 10px 18px; flex-wrap: wrap; }
+    .add-card-btn { font-size: 13px; margin: 0; }
     .csv-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; }
     .csv-grid select, .csv-map-row select { width: 100%; min-width: 0; }
     .csv-label { font-size: 13px; color: var(--sub); white-space: nowrap; }
@@ -1004,7 +1005,20 @@
     //   kind: "cash" | "bank" | "card"
     //   信用卡：closeDay 每月幾號結帳、payDay 每月幾號扣款、payFrom 從哪個帳戶扣、
     //           payStart 從哪天開始自動扣（設定那天，不會補扣以前的）、paidTo 自動扣到哪一天
-    const PAY_KINDS = [["cash", "💵 現金"], ["bank", "🏦 銀行"], ["card", "💳 信用卡"]];
+    const PAY_KINDS = [["cash", "💵 現金"], ["bank", "🏦 銀行"], ["card", "💳 信用卡"], ["debit", "🏧 簽帳金融卡"]];
+    // 簽帳金融卡：刷了就直接從綁定的銀行扣，自己沒有餘額
+    function debitOwner(p, list) {
+      if (!p || p.kind !== "debit") return null;
+      return (list || payments).find((x) => x.id === p.payFrom && x.id !== p.id && x.kind !== "debit" && payKind(x) !== "card") || null;
+    }
+    // 記帳用的帳戶 → 真正動到錢的帳戶（簽帳金融卡算到它的銀行）
+    function acctKey(id, list) {
+      list = list || payments;
+      const p = list.find((x) => x.id === id);
+      if (!p) return "";
+      const o = debitOwner(p, list);
+      return o ? o.id : id;
+    }
     function payKind(p) {
       if (!p) return "cash";
       if (p.kind) return p.kind;
@@ -1015,12 +1029,13 @@
     // 帳戶排順序：每個銀行（或現金）後面接著從它扣款的信用卡；沒綁銀行的卡放最後
     function acctOrder(list) {
       const isCard = (p) => payKind(p) === "card";
-      const owner = (c) => list.find((x) => x.id === c.payFrom && !isCard(x));
+      const owner = (c) => isCard(c) ? list.find((x) => x.id === c.payFrom && !isCard(x) && !debitOwner(x, list)) : debitOwner(c, list);
+      const isChild = (c) => (isCard(c) || c.kind === "debit") && owner(c);
       const out = [];
       for (const p of list) {
-        if (isCard(p)) continue;
+        if (isCard(p) || isChild(p)) continue;
         out.push({ p, depth: 0 });
-        for (const c of list) if (isCard(c) && owner(c) === p) out.push({ p: c, depth: 1, bank: p });
+        for (const c of list) if (isChild(c) && owner(c) === p) out.push({ p: c, depth: 1, bank: p });
       }
       for (const c of list) if (isCard(c) && !owner(c)) out.push({ p: c, depth: 0, loose: true });
       return out;
@@ -1030,7 +1045,7 @@
     function calcBalances(pays, recs, upTo) {
       const bal = { "": 0 };
       pays.forEach((p) => { bal[p.id] = Number(p.initial) || 0; });
-      const key = (id) => (id in bal ? id : "");
+      const key = (id) => { const k = acctKey(id, pays); return k in bal ? k : ""; };
       for (const r of recs) {
         if (r.date > upTo) continue;
         if (r.type === "income") bal[key(r.payment)] += r.amount;
@@ -1044,8 +1059,9 @@
       const bal = balancesUpTo(today());
       let saving = bal[""] || 0, owed = 0;
       for (const p of payments) {
-        if (payKind(p) === "card") owed -= bal[p.id];
-        else saving += bal[p.id];
+        if (debitOwner(p)) continue;
+        if (payKind(p) === "card") owed -= bal[p.id] || 0;
+        else saving += bal[p.id] || 0;
       }
       return { bal, saving, owed, net: saving - owed };
     }
@@ -1468,9 +1484,13 @@
       for (const b of books) {
         const d = b.id === currentBook ? { payments, records } : readBook(b.id);
         const bal = calcBalances(d.payments, d.records, t);
+        const mk = monthOf(t);
         for (const p of d.payments) {
           const used = Number(p.initial) || d.records.some((r) => r.payment === p.id || r.to === p.id);
-          out.push({ book: b, pay: p, kind: payKind(p), bal: bal[p.id] || 0, used: !!used });
+          const linked = !!debitOwner(p, d.payments);
+          const k = payKind(p);
+          out.push({ book: b, pay: p, kind: linked ? "debit" : k === "debit" ? "bank" : k, bal: linked ? 0 : bal[p.id] || 0, used: !!used,
+            spend: linked ? sumOf(d.records.filter((r) => r.type === "expense" && r.payment === p.id && r.date.startsWith(mk))) : 0 });
         }
         if (bal[""]) out.push({ book: b, pay: { id: "", name: "沒指定帳戶", icon: "❔" }, kind: "cash", bal: bal[""], used: true });
       }
@@ -1522,8 +1542,10 @@
           el("div", { class: "asset-line" },
             el("button", { class: "legend-line legend-btn", onclick: () => goBook(a.book) },
               el("span", { class: "legend-name" }, a.pay.icon + " " + a.pay.name, showBook ? el("span", { class: "asset-book" }, a.book.icon + " " + a.book.name) : null),
-              el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))),
-            a.pay.id ? el("button", { class: "text-btn fix-btn", "aria-label": "對帳：" + a.pay.name,
+              a.kind === "debit"
+                ? el("span", { class: "legend-amt asset-book" }, "本月刷 $" + money(a.spend))
+                : el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))),
+            a.pay.id && a.kind !== "debit" ? el("button", { class: "text-btn fix-btn", "aria-label": "對帳：" + a.pay.name,
               onclick: () => { assetFix = open ? "" : key; renderAssets(); } }, open ? "取消" : "對帳") : null));
         if (open) {
           const inp = el("input", { type: "number", inputmode: "decimal", placeholder: a.kind === "card" ? "還沒繳的填負數，例如 -3000" : "例如 20000",
@@ -1547,7 +1569,7 @@
       };
       const many = books.filter(inTotal).length > 1;
       // 信用卡掛在扣款的那個帳戶底下（同一本帳）
-      const childrenOf = (a) => inc.filter((c) => c.kind === "card" && c.book.id === a.book.id && c.pay.payFrom === a.pay.id && a.pay.id);
+      const childrenOf = (a) => inc.filter((c) => (c.kind === "card" || c.kind === "debit") && c.book.id === a.book.id && c.pay.payFrom === a.pay.id && a.pay.id);
       const bound = new Set();
       inc.forEach((a) => { if (a.kind !== "card") childrenOf(a).forEach((c) => bound.add(c)); });
       for (const [k, title] of ASSET_GROUPS) {
@@ -1560,7 +1582,9 @@
           const kids = k === "card" ? [] : childrenOf(a);
           if (!kids.length) return;
           kids.forEach((c) => { const r = row(c, false); r.classList.add("acc-child"); card.append(r); });
-          const left = a.bal + sum(kids);
+          const cardKids = kids.filter((c) => c.kind === "card");
+          if (!cardKids.length) return;
+          const left = a.bal + sum(cardKids);
           card.append(el("div", { class: "bank-left" }, a.pay.name + " 扣完卡費剩 ", el("b", { class: left < 0 ? "expense" : "" }, signed(left))));
         });
         if (k === "bank" && !list.some((a) => Number(a.pay.initial))) {
@@ -2359,7 +2383,7 @@
       const end = isYear ? year + "-12-31" : ui.month + "-" + pad(daysInMonth(ui.month));
       const acc = {};
       const get = (id) => {
-        const key = payments.some((p) => p.id === id) ? id : "";
+        const key = acctKey(id);
         if (!acc[key]) {
           const p = payments.find((x) => x.id === key);
           acc[key] = { id: key, bal: p ? Number(p.initial) || 0 : 0, inflow: 0, outflow: 0, used: false };
@@ -2430,7 +2454,7 @@
               : nb ? nb.close.slice(5).replace("-", "/") + " 結帳，" + nb.due.slice(5).replace("-", "/") + " 從" + findPayment(c.payFrom).name + "扣款" : ""));
         }
         if (rep.open === key) {
-          const keyOf = (id) => (payments.some((x) => x.id === id) ? id : "");
+          const keyOf = (id) => acctKey(id);
           const recs = records.filter((r) => r.date >= start && r.date <= end &&
             (keyOf(r.payment) === a.id || (r.type === "transfer" && keyOf(r.to) === a.id)));
           row.append(recs.length ? drillList(recs) : el("p", { class: "hint" }, "這段期間沒有紀錄"));
@@ -2816,8 +2840,13 @@
         renderSettings();
       };
       row.append(selectOf(PAY_KINDS, payKind(p), (v) => { p.kind = v; done(); }));
+      if (p.kind === "debit") {
+        const banks = payments.filter((x) => x.id !== p.id && x.kind !== "debit" && payKind(x) !== "card");
+        row.append(selectOf([["", "綁哪個帳戶"]].concat(banks.map((b) => [b.id, "從" + b.name + "直接扣"])), p.payFrom || "", (v) => { p.payFrom = v; done(); }));
+        if (!debitOwner(p)) row.append(el("span", { class: "hint", style: "margin:0" }, "選好綁哪個帳戶，刷這張卡就直接從那個帳戶扣錢"));
+      }
       if (payKind(p) === "card") {
-        const banks = payments.filter((x) => x.id !== p.id && payKind(x) !== "card");
+        const banks = payments.filter((x) => x.id !== p.id && payKind(x) !== "card" && !debitOwner(x));
         row.append(
           selectOf([["", "結帳日"]].concat(days.map(([d, t]) => [d, t + "結帳"])), p.closeDay || "", (v) => { p.closeDay = Number(v) || undefined; done(); }),
           selectOf([["", "扣款日"]].concat(days.map(([d, t]) => [d, t + "扣款"])), p.payDay || "", (v) => { p.payDay = Number(v) || undefined; done(); }),
@@ -2899,7 +2928,7 @@
         const holder = depth ? el("div", { class: "acc-child" }) : payBody;
         if (depth) payBody.append(holder);
         holder.append(manageRow(p, {
-          extra: el("input", {
+          extra: debitOwner(p) ? el("span", { class: "hint", style: "margin:0;flex:none;font-size:12px" }, "直接扣" + debitOwner(p).name) : el("input", {
             class: "init-input", type: "number", inputmode: "decimal", placeholder: "起始餘額",
             value: p.initial ? String(p.initial) : "", "aria-label": p.name + "起始餘額",
             onchange: (e) => { const v = Math.round(Number(e.target.value) * 100) / 100 || 0; if (v) p.initial = v; else delete p.initial; savePayments(); }
@@ -2910,13 +2939,21 @@
         holder.append(accountSubRow(p));
         // 銀行底下可以直接加一張這家的信用卡
         if (!depth && payKind(p) === "bank") {
-          pendingAdd = (el("button", { class: "text-btn add-card-btn", onclick: () => {
-            const base = p.name.replace(/(銀行|帳戶|簽帳金融卡|金融卡|存款)$/, "") || p.name;
-            payments.splice(payments.indexOf(p) + 1, 0, { id: "p" + Date.now(), name: base + "信用卡", icon: "💳", kind: "card", payFrom: p.id });
+          const base = p.name.replace(/(銀行|帳戶|簽帳金融卡|金融卡|存款)$/, "") || p.name;
+          const addUnder = (kind) => {
+            const last = acctOrder(payments).filter((o) => o.bank === p).pop();
+            const at = payments.indexOf(last ? last.p : p) + 1;
+            const card = kind === "card"
+              ? { id: "p" + Date.now(), name: base + "信用卡", icon: "💳", kind: "card", payFrom: p.id }
+              : { id: "p" + Date.now(), name: base + "金融卡", icon: "🏧", kind: "debit", payFrom: p.id };
+            payments.splice(at, 0, card);
             savePayments();
-            toast("已加上「" + base + "信用卡」，記得選結帳日和扣款日");
+            toast("已加上「" + card.name + "」" + (kind === "card" ? "，記得選結帳日和扣款日" : "，刷了會直接從" + p.name + "扣"));
             renderSettings();
-          } }, "＋ 加一張" + (p.name.replace(/(銀行|帳戶|簽帳金融卡|金融卡|存款)$/, "") || p.name) + "的信用卡"));
+          };
+          pendingAdd = el("div", { class: "add-card-row" },
+            el("button", { class: "text-btn add-card-btn", onclick: () => addUnder("card") }, "＋ " + base + "信用卡"),
+            el("button", { class: "text-btn add-card-btn", onclick: () => addUnder("debit") }, "＋ " + base + "簽帳金融卡"));
         }
       }
       if (pendingAdd) payBody.append(pendingAdd);
@@ -3579,7 +3616,7 @@
           const y = { id: x.id, name: str(x.name, 20) || "未命名", icon: str(x.icon, 8) || "💳" };
           const init = numIn(x.initial, -1e12, 1e12);
           if (init) y.initial = init;
-          if (["cash", "bank", "card"].includes(x.kind)) y.kind = x.kind;
+          if (["cash", "bank", "card", "debit"].includes(x.kind)) y.kind = x.kind;
           for (const k of ["closeDay", "payDay"]) { const v = numIn(x[k], 1, 31); if (v) y[k] = Math.round(v); }
           if (isKey(x.payFrom)) y.payFrom = x.payFrom;
           for (const k of ["payStart", "paidTo"]) if (isDate(x[k])) y[k] = x[k];
