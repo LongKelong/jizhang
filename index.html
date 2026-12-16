@@ -141,6 +141,10 @@
     .seg button.active { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
 
     .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .card-pick { margin-top: 8px; padding: 10px; border-radius: 12px; background: var(--chip); }
+    .card-pick .label { display: block; font-size: 13px; color: var(--sub); margin-bottom: 6px; }
+    .card-pick .chip { background: var(--card); }
+    .card-pick .chip.selected { background: var(--accent-soft); }
     .chip {
       border: 1.5px solid var(--line); background: var(--card); border-radius: 999px;
       padding: 6px 12px; font-size: 14px;
@@ -505,6 +509,7 @@
           <button class="text-btn" id="editPay">編輯</button>
         </div>
         <div class="chip-row" id="payRow"></div>
+        <div class="card-pick" id="cardPick" hidden><span class="label">哪一張信用卡？</span><div class="chip-row" id="cardRow"></div></div>
         <div class="inline-form" id="newPay">
           <input id="newPayIcon" class="icon-input" placeholder="💳" maxlength="4">
           <input id="newPayName" placeholder="例如：玉山信用卡" maxlength="12">
@@ -879,6 +884,24 @@
       }
       store("payments", mainPays);
       store("acctSetup1", true);
+    }
+    // 一次性：信用卡分成「國泰信用卡」和「郵局信用卡」
+    if (!load("acctSetup2", false)) {
+      const list = currentBook === "main" ? payments : readBook("main").payments;
+      const cards = list.filter((p) => payKind(p) === "card");
+      const bankOf = (re) => list.find((p) => payKind(p) === "bank" && re.test(p.name));
+      if (cards.length === 1 && cards[0].name === "信用卡") {
+        const from = list.find((p) => p.id === cards[0].payFrom);
+        if (from && /國泰/.test(from.name)) cards[0].name = "國泰信用卡";
+      }
+      const post = bankOf(/郵局/);
+      if (post && !cards.some((c) => /郵局/.test(c.name))) {
+        const at = list.indexOf(cards[cards.length - 1]);
+        const pc = { id: "postcard", name: "郵局信用卡", icon: "💳", kind: "card", payFrom: post.id };
+        if (at >= 0) list.splice(at + 1, 0, pc); else list.push(pc);
+      }
+      store("payments", list);
+      store("acctSetup2", true);
     }
 
     function saveRecords() { store(bk("records"), records); }
@@ -1694,10 +1717,47 @@
     });
 
     // ---------- 付款方式 ----------
+    // 信用卡收成一顆「💳 信用卡」，選了之後下面再選是哪一張
+    const isCardPay = (p) => payKind(p) === "card";
+    function cardsGrouped() { return !editMode.pay && entry.type !== "transfer" && payments.filter(isCardPay).length > 1; }
+    function renderCardPick() {
+      const box = $("#cardPick"), row = $("#cardRow");
+      row.innerHTML = "";
+      const cur = findPayment(entry.payment);
+      box.hidden = !(cardsGrouped() && cur && isCardPay(cur) && cur.id === entry.payment);
+      if (box.hidden) return;
+      for (const c of payments.filter(isCardPay)) {
+        const from = payments.find((x) => x.id === c.payFrom);
+        row.append(el("button", {
+          class: "chip" + (c.id === entry.payment ? " selected" : ""),
+          onclick: () => { entry.payment = c.id; store(bk("lastCard"), c.id); renderPayments(); renderAmount(); }
+        }, c.icon + " " + c.name + (from && !c.name.includes(from.name.slice(0, 2)) ? "（" + from.name + "扣）" : "")));
+      }
+    }
     function renderPayments() {
       const row = $("#payRow");
       row.innerHTML = "";
+      const grouped = cardsGrouped();
+      let cardChipDone = false;
       for (const p of payments) {
+        if (grouped && isCardPay(p)) {
+          if (cardChipDone) continue;
+          cardChipDone = true;
+          const cur = findPayment(entry.payment);
+          const on = cur && cur.id === entry.payment && isCardPay(cur);
+          row.append(el("button", {
+            class: "chip" + (on ? " selected" : ""),
+            onclick: () => {
+              if (on) return;
+              const last = load(bk("lastCard"), "");
+              const cards = payments.filter(isCardPay);
+              entry.payment = (cards.find((c) => c.id === last) || cards[0]).id;
+              renderPayments();
+              renderAmount();
+            }
+          }, "💳 信用卡"));
+          continue;
+        }
         const btn = el("button", {
           class: "chip" + (p.id === entry.payment ? " selected" : "") + (editMode.pay ? " editing" : "")
         }, p.icon + " " + p.name);
@@ -1715,6 +1775,7 @@
         row.append(btn);
       }
       renderTo();
+      renderCardPick();
       row.append(el("button", {
         class: "chip add",
         onclick: () => {
@@ -2879,7 +2940,7 @@
       clearBtn.addEventListener("click", () => twoTap(clearBtn, "再按一次就會全部清除", () => {
         takeSnapshot("清除前");
         for (const b of books) if (b.id !== "main") bookKeys(b.id).forEach((k) => localStorage.removeItem(k));
-        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts", "netMode", "acctSetup1"]
+        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts", "netMode", "acctSetup1", "acctSetup2", "lastCard"]
           .forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* 忽略 */ } });
         location.reload();
       }));
