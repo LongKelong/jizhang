@@ -346,6 +346,11 @@
     .asset-sum b { font-size: 18px; }
     .asset-book { font-size: 12px; color: var(--sub); margin-left: 4px; font-weight: 400; }
     .asset-out { opacity: .75; }
+    .acc-child { margin-left: 8px; padding-left: 8px; border-left: 2px solid var(--line); }
+    .legend-row.acc-child { border-top: none; padding-top: 4px; }
+    .bank-left { font-size: 12px; color: var(--sub); text-align: right; margin: 2px 0 4px; }
+    .bank-left b { color: var(--text); }
+    .add-card-btn { font-size: 13px; margin: 2px 0 10px 18px; }
     .csv-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; }
     .csv-grid select, .csv-map-row select { width: 100%; min-width: 0; }
     .csv-label { font-size: 13px; color: var(--sub); white-space: nowrap; }
@@ -1007,6 +1012,19 @@
       if (/銀行|郵局|帳戶|金融卡|國泰|交割|存款/.test(p.name)) return "bank";
       return "cash";
     }
+    // 帳戶排順序：每個銀行（或現金）後面接著從它扣款的信用卡；沒綁銀行的卡放最後
+    function acctOrder(list) {
+      const isCard = (p) => payKind(p) === "card";
+      const owner = (c) => list.find((x) => x.id === c.payFrom && !isCard(x));
+      const out = [];
+      for (const p of list) {
+        if (isCard(p)) continue;
+        out.push({ p, depth: 0 });
+        for (const c of list) if (isCard(c) && owner(c) === p) out.push({ p: c, depth: 1, bank: p });
+      }
+      for (const c of list) if (isCard(c) && !owner(c)) out.push({ p: c, depth: 0, loose: true });
+      return out;
+    }
     // 每個帳戶到 upTo 那天（含）的餘額
     function balancesUpTo(upTo) { return calcBalances(payments, records, upTo); }
     function calcBalances(pays, recs, upTo) {
@@ -1528,12 +1546,23 @@
         return r;
       };
       const many = books.filter(inTotal).length > 1;
+      // 信用卡掛在扣款的那個帳戶底下（同一本帳）
+      const childrenOf = (a) => inc.filter((c) => c.kind === "card" && c.book.id === a.book.id && c.pay.payFrom === a.pay.id && a.pay.id);
+      const bound = new Set();
+      inc.forEach((a) => { if (a.kind !== "card") childrenOf(a).forEach((c) => bound.add(c)); });
       for (const [k, title] of ASSET_GROUPS) {
-        const list = inc.filter((a) => a.kind === k && (a.pay.id || a.used));
+        const list = inc.filter((a) => a.kind === k && (a.pay.id || a.used) && !bound.has(a));
         if (!list.length) continue;
         const card = el("div", { class: "card" },
-          el("div", { class: "asset-sum" }, el("h3", {}, title), el("b", { class: sum(list) < 0 ? "expense" : "" }, signed(sum(list)))));
-        list.forEach((a) => card.append(row(a, many)));
+          el("div", { class: "asset-sum" }, el("h3", {}, k === "card" ? "💳 其他信用卡（還沒綁銀行）" : title), el("b", { class: sum(list) < 0 ? "expense" : "" }, signed(sum(list)))));
+        list.forEach((a) => {
+          card.append(row(a, many));
+          const kids = k === "card" ? [] : childrenOf(a);
+          if (!kids.length) return;
+          kids.forEach((c) => { const r = row(c, false); r.classList.add("acc-child"); card.append(r); });
+          const left = a.bal + sum(kids);
+          card.append(el("div", { class: "bank-left" }, a.pay.name + " 扣完卡費剩 ", el("b", { class: left < 0 ? "expense" : "" }, signed(left))));
+        });
         if (k === "bank" && !list.some((a) => Number(a.pay.initial))) {
           card.append(el("p", { class: "hint", style: "margin-bottom:0" }, "按帳戶旁邊的「對帳」，輸入存摺上現在有多少錢，之後記帳會自己加減。"));
         }
@@ -2374,10 +2403,14 @@
 
       const toggle = (key) => { rep.open = rep.open === key ? "" : key; renderReport(); };
       const card = el("div", { class: "card" }, el("p", { class: "hint", style: "margin-top:0" }, "點一下帳戶可以看" + word + "的明細。信用卡是負的，代表還沒繳的金額。"));
-      const ordered = list.filter((a) => !isCard(a)).concat(list.filter(isCard));
+      // 信用卡排在扣款銀行底下
+      const byId = new Map(list.map((a) => [a.id, a]));
+      const order = acctOrder(payments).filter((o) => byId.has(o.p.id));
+      const ordered = order.map((o) => Object.assign(byId.get(o.p.id), { depth: o.depth, loose: o.loose }));
+      if (byId.has("")) ordered.unshift(byId.get(""));
       let lastGroup = "";
       for (const a of ordered) {
-        const g = isCard(a) ? "💳 信用卡" : "💰 存款";
+        const g = a.loose ? "💳 還沒綁銀行的信用卡" : "💰 存款";
         if (hasCard && g !== lastGroup) { card.append(el("div", { class: "acc-group" }, g)); lastGroup = g; }
         const p = findPayment(a.id);
         const key = "a" + a.id;
@@ -2386,6 +2419,7 @@
             el("span", { class: "legend-name" }, p.icon + " " + p.name),
             el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))),
           el("div", { class: "legend-cmp" }, word + " 流入 $" + money(a.inflow) + "・流出 $" + money(a.outflow)));
+        if (a.depth) row.classList.add("acc-child");
         if (isCard(a)) {
           const c = findPayment(a.id);
           const nb = nextCardBill(c);
@@ -2850,12 +2884,21 @@
       // ---- 付款方式管理 ----
       const payBody = el("div", {}, modeSeg("pay"));
       const paySorting = ui.manageMode.pay === "sort";
-      for (const p of payments) {
+      let looseShown = false, pendingAdd = null;
+      const payList = paySorting ? payments.map((p) => ({ p, depth: 0 })) : acctOrder(payments);
+      for (const { p, depth, loose } of payList) {
         if (paySorting) {
           payBody.append(sortRow(p, { list: () => payments, save: savePayments, same: () => true }));
           continue;
         }
-        payBody.append(manageRow(p, {
+        if (!depth && pendingAdd) { payBody.append(pendingAdd); pendingAdd = null; }
+        if (loose && !looseShown) {
+          looseShown = true;
+          payBody.append(el("div", { class: "acc-group" }, "💳 還沒綁銀行的信用卡（在下面選「從哪扣」就會掛到那家銀行底下）"));
+        }
+        const holder = depth ? el("div", { class: "acc-child" }) : payBody;
+        if (depth) payBody.append(holder);
+        holder.append(manageRow(p, {
           extra: el("input", {
             class: "init-input", type: "number", inputmode: "decimal", placeholder: "起始餘額",
             value: p.initial ? String(p.initial) : "", "aria-label": p.name + "起始餘額",
@@ -2864,8 +2907,19 @@
           icon: true, save: savePayments, list: () => payments, used: () => countUsed("payment", p.id),
           remove: () => { payments = payments.filter((x) => x.id !== p.id); savePayments(); }
         }));
-        payBody.append(accountSubRow(p));
+        holder.append(accountSubRow(p));
+        // 銀行底下可以直接加一張這家的信用卡
+        if (!depth && payKind(p) === "bank") {
+          pendingAdd = (el("button", { class: "text-btn add-card-btn", onclick: () => {
+            const base = p.name.replace(/(銀行|帳戶|簽帳金融卡|金融卡|存款)$/, "") || p.name;
+            payments.splice(payments.indexOf(p) + 1, 0, { id: "p" + Date.now(), name: base + "信用卡", icon: "💳", kind: "card", payFrom: p.id });
+            savePayments();
+            toast("已加上「" + base + "信用卡」，記得選結帳日和扣款日");
+            renderSettings();
+          } }, "＋ 加一張" + (p.name.replace(/(銀行|帳戶|簽帳金融卡|金融卡|存款)$/, "") || p.name) + "的信用卡"));
+        }
       }
+      if (pendingAdd) payBody.append(pendingAdd);
       const npIcon = el("input", { class: "icon-input", placeholder: "💳", maxlength: "4" });
       const npName = el("input", { placeholder: "新的付款方式", maxlength: "12" });
       payBody.append(el("div", { class: "manage-row" }, npIcon, npName, el("button", {
