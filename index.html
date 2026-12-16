@@ -276,6 +276,10 @@
     .amount-left { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
     .amount-cat { font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .amount-left input { padding: 8px 10px; border-radius: 10px; }
+    .name-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 0; }
+    .name-chips::-webkit-scrollbar { display: none; }
+    .name-chips:empty { display: none; }
+    .name-chip { flex: none; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--chip); color: var(--text); font-size: 13px; }
     .amount-box { flex: 0 0 auto; max-width: 48%; text-align: right; min-width: 90px; }
     .amount-expr { font-size: 13px; color: var(--sub); min-height: 16px; overflow: hidden; text-overflow: ellipsis; }
     .amount-val { font-size: 30px; font-weight: 700; line-height: 1.15; }
@@ -569,6 +573,7 @@
             <span class="amount-cat" id="amountCat"></span>
             <input id="entryName" placeholder="這筆是什麼？（可以不填）" maxlength="30" list="nameList" enterkeyhint="done" autocomplete="off" aria-label="項目">
             <datalist id="nameList"></datalist>
+            <div class="name-chips" id="nameChips"></div>
           </div>
           <div class="amount-box">
             <div class="amount-expr" id="amountExpr"></div>
@@ -2101,18 +2106,39 @@
       const key = entry.type + "/" + entry.category;
       if (key === nameListFor) return;
       nameListFor = key;
-      const seen = new Set();
-      const names = [];
-      for (const r of records.slice().sort((a, b) => b.id - a.id)) {
-        if (r.type !== entry.type || (!isTransfer && r.category !== entry.category) || !r.name || seen.has(r.name)) continue;
-        seen.add(r.name);
-        names.push(r.name);
-        if (names.length >= 8) break;
-      }
+      // 這個分類常用的項目：用越多次越前面，一樣多就看最近
+      const stat = new Map();
+      const recent = records.filter((r) => r.type === entry.type && (isTransfer || r.category === entry.category) && r.name)
+        .sort((a, b) => b.id - a.id).slice(0, 300);
+      recent.forEach((r, i) => {
+        const s = stat.get(r.name);
+        if (s) s.n++; else stat.set(r.name, { n: 1, i, payment: r.payment });
+      });
+      nameNames = [...stat.entries()].sort((a, b) => b[1].n - a[1].n || a[1].i - b[1].i).slice(0, 8).map(([name, v]) => ({ name, payment: v.payment }));
       const dl = $("#nameList");
       dl.innerHTML = "";
-      names.forEach((n) => dl.append(el("option", { value: n })));
+      nameNames.forEach((x) => dl.append(el("option", { value: x.name })));
+      renderNameChips();
     }
+    let nameNames = [];
+    // 輸入框下面的快速按鈕：點一下填好項目，付款方式也換成上次用的
+    function renderNameChips() {
+      const box = $("#nameChips");
+      box.innerHTML = "";
+      const typed = $("#entryName").value.trim();
+      for (const x of nameNames) {
+        if (x.name === typed || (typed && !x.name.includes(typed))) continue;
+        box.append(el("button", { class: "name-chip", type: "button", onclick: () => {
+          $("#entryName").value = x.name;
+          if (entry.type !== "transfer" && x.payment && payments.some((p) => p.id === x.payment) && x.payment !== entry.payment) {
+            entry.payment = x.payment;
+            renderPayments();
+          }
+          renderNameChips();
+        } }, x.name));
+      }
+    }
+    $("#entryName").addEventListener("input", renderNameChips);
     $("#entryName").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } });
 
     function renderAmount() {
