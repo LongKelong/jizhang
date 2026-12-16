@@ -346,6 +346,16 @@
     .asset-sum b { font-size: 18px; }
     .asset-book { font-size: 12px; color: var(--sub); margin-left: 4px; font-weight: 400; }
     .asset-out { opacity: .75; }
+    .csv-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; }
+    .csv-grid select, .csv-map-row select { width: 100%; min-width: 0; }
+    .csv-label { font-size: 13px; color: var(--sub); white-space: nowrap; }
+    .csv-map { display: flex; flex-direction: column; gap: 6px; }
+    .csv-map-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 8px; align-items: center; font-size: 14px; }
+    .csv-map-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .csv-map-row small { color: var(--sub); }
+    .csv-preview { font-size: 13px; background: var(--chip); border-radius: 10px; padding: 6px 10px; }
+    .csv-prev-row { display: flex; gap: 8px; padding: 3px 0; }
+    .csv-prev-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .asset-line { display: flex; align-items: center; gap: 8px; }
     .asset-line .legend-btn { flex: 1; min-width: 0; }
     .fix-btn { flex: none; font-size: 13px; white-space: nowrap; }
@@ -2980,12 +2990,15 @@
       }
       body.append(section("backup", "💾 備份與還原", backupBody));
 
+      // ---- 資料管理（CSV） ----
+      body.append(section("data", "📥 資料管理（匯入 CSV）", dataSection()));
+
       // ---- 清除 ----
       const clearBtn = el("button", { class: "small-btn danger wide-btn" }, "清除所有資料");
       clearBtn.addEventListener("click", () => twoTap(clearBtn, "再按一次就會全部清除", () => {
         takeSnapshot("清除前");
         for (const b of books) if (b.id !== "main") bookKeys(b.id).forEach((k) => localStorage.removeItem(k));
-        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts", "netMode", "acctSetup1", "acctSetup2", "lastCard"]
+        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts", "netMode", "acctSetup1", "acctSetup2", "lastCard", "imports"]
           .forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* 忽略 */ } });
         location.reload();
       }));
@@ -2997,6 +3010,323 @@
     }
 
     // 設定頁的帳本清單：改名、換圖示、新增、刪除
+
+    // =====================================================================
+    // 資料管理：從別的記帳 App 匯入 CSV、匯出 CSV、管理匯入過的批次
+    // =====================================================================
+    let csvState = null;
+    const CSV_FIELDS = [
+      ["date", "日期", true, /日期|date|時間|time|day/i],
+      ["amount", "金額", true, /金額|amount|價格|金錢|money|數額|價錢|總額/i],
+      ["type", "收入/支出", false, /收支|類型|type|種類|收入.?支出|支出.?收入|kind/i],
+      ["sub", "子分類", false, /子分類|子類別|小分類|subcat|sub.?category/i],
+      ["cat", "分類", false, /分類|類別|category|科目/i],
+      ["pay", "帳戶", false, /帳戶|帳號|account|付款|支付|錢包|wallet|payment/i],
+      ["name", "項目", false, /項目|名稱|品名|說明|描述|title|item|name|商品|商家/i],
+      ["note", "備註", false, /備註|note|memo|comment|remark/i]
+    ];
+    function parseCSV(text) {
+      text = text.replace(/^\uFEFF/, "");
+      const first = text.slice(0, text.indexOf("\n") > 0 ? text.indexOf("\n") : text.length);
+      const cnt = (ch) => first.split(ch).length - 1;
+      const delim = [",", "\t", ";"].sort((a, b) => cnt(b) - cnt(a))[0];
+      const rows = [];
+      let row = [], cell = "", q = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (q) {
+          if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+          else cell += ch;
+        } else if (ch === '"' && cell === "") q = true;
+        else if (ch === delim) { row.push(cell); cell = ""; }
+        else if (ch === "\n" || ch === "\r") {
+          if (ch === "\r" && text[i + 1] === "\n") i++;
+          row.push(cell); cell = "";
+          if (row.some((c) => c.trim() !== "")) rows.push(row);
+          row = [];
+        } else cell += ch;
+      }
+      row.push(cell);
+      if (row.some((c) => c.trim() !== "")) rows.push(row);
+      return rows.map((r) => r.map((c) => c.trim()));
+    }
+    function parseAnyDate(v) {
+      v = String(v || "").trim();
+      let m, y, mo, d;
+      if ((m = v.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})\b/))) { y = +m[3]; mo = +m[1]; d = +m[2]; if (mo > 12) [mo, d] = [d, mo]; }
+      else if ((m = v.match(/^(\d{2,4})\s*[\/\-\.年]\s*(\d{1,2})\s*[\/\-\.月]\s*(\d{1,2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; if (y < 1000) y += 1911; }
+      else if ((m = v.match(/^(\d{4})(\d{2})(\d{2})\b/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+      else return "";
+      const t = y + "-" + pad(mo) + "-" + pad(d);
+      return isDate(t) && mo >= 1 && mo <= 12 && d >= 1 && d <= daysInMonth(t.slice(0, 7)) ? t : "";
+    }
+    function parseAnyAmount(v) {
+      v = String(v || "").trim();
+      const neg = /^\(.*\)$/.test(v) || /^-|-$|^−/.test(v.replace(/[^\d\-−().]/g, ""));
+      const n = Number(v.replace(/[^\d.]/g, ""));
+      if (!v || !Number.isFinite(n) || !/\d/.test(v)) return null;
+      return neg ? -n : n;
+    }
+    async function readCsvFile(file) {
+      const buf = await file.arrayBuffer();
+      let text;
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+      catch (e) { try { text = new TextDecoder("big5").decode(buf); } catch (e2) { text = new TextDecoder().decode(buf); } }
+      const rows = parseCSV(text);
+      if (rows.length < 2) { toast("這個檔案讀不到資料"); return; }
+      if (rows.length > 20001) { toast("一次最多匯入 20,000 筆，請分成幾個檔案"); return; }
+      const header = rows[0];
+      const map = {};
+      const used = new Set();
+      for (const [key, , , re] of CSV_FIELDS) {
+        const i = header.findIndex((h, j) => !used.has(j) && re.test(h));
+        map[key] = i;
+        if (i >= 0) used.add(i);
+      }
+      csvState = { fileName: file.name.slice(0, 60), header, rows: rows.slice(1), map, posIs: "expense", catMap: {}, payMap: {}, skipDup: true, allPay: payments[0] ? payments[0].id : "" };
+      if (map.amount >= 0 && csvState.rows.some((r) => (parseAnyAmount(r[map.amount]) || 0) < 0)) csvState.posIs = "income";
+      ui.openSections.data = true;
+      renderSettings();
+    }
+    // 一列 CSV 轉成要記的資料（還沒決定分類 id）
+    function csvRow(r) {
+      const st = csvState, m = st.map, get = (k) => (m[k] >= 0 ? String(r[m[k]] || "").trim() : "");
+      const date = parseAnyDate(get("date"));
+      if (!date) return { skip: "日期看不懂" };
+      const raw = parseAnyAmount(get("amount"));
+      if (raw === null || raw === 0) return { skip: "沒有金額" };
+      let type = "";
+      const tv = get("type");
+      if (tv) {
+        if (/轉|transfer/i.test(tv)) return { skip: "轉帳" };
+        if (/收|income|入帳|進帳|入金/i.test(tv)) type = "income";
+        else if (/支|expense|出|花費|消費/i.test(tv)) type = "expense";
+      }
+      if (!type) type = raw > 0 ? st.posIs : (st.posIs === "income" ? "expense" : "income");
+      const cat = get("sub") || get("cat");
+      return { type, amount: Math.round(Math.abs(raw) * 100) / 100, date, cat, catMain: get("cat"), pay: get("pay"), name: get("name").slice(0, 60), note: get("note").slice(0, 200) };
+    }
+    // 別的 App 常見的叫法 → 這裡的分類名稱
+    const CAT_ALIAS = {
+      "薪資": "薪水", "工資": "薪水", "月薪": "薪水", "餐飲": "飲食", "伙食": "飲食", "飲料": "飲品", "咖啡": "飲品",
+      "零食": "點心", "宵夜": "點心", "交通費": "交通", "油錢": "加油", "購物": "消費", "日用品": "日用", "房貸": "房租",
+      "水電費": "水電", "電話費": "電信", "手機費": "電信", "醫藥": "醫療", "看病": "醫療", "利息": "利息", "股息": "股利"
+    };
+    function guessCategory(type, name, main) {
+      const list = categories.filter((c) => c.type === type);
+      for (let key of [name, main]) {
+        if (!key) continue;
+        if (CAT_ALIAS[key] && list.some((c) => c.name.includes(CAT_ALIAS[key]))) key = CAT_ALIAS[key];
+        const hit = list.find((c) => c.name === key) ||
+          list.find((c) => key.length >= 2 && c.name.length >= 2 && (c.name.includes(key) || key.includes(c.name)));
+        if (hit) return hit.id;
+      }
+      return "";
+    }
+    function guessPayment(name) {
+      if (!name) return "";
+      const exact = payments.find((p) => p.name === name);
+      if (exact) return exact.id;
+      const near = payments.filter((p) => name.length >= 2 && p.name.length >= 2 && (p.name.includes(name) || name.includes(p.name)));
+      // 名字有「卡」才優先對到信用卡，不然先對銀行或現金（「郵局」→ 郵局帳戶，不是郵局信用卡）
+      const wantCard = /信用卡|卡$/.test(name) && !/金融卡|簽帳/.test(name);
+      const hit = near.find((p) => (payKind(p) === "card") === wantCard) || near[0];
+      return hit ? hit.id : "";
+    }
+    function csvPlan() {
+      const st = csvState;
+      const items = [], skips = {};
+      const cats = new Map(), pays = new Map();
+      for (const r of st.rows) {
+        const x = csvRow(r);
+        if (x.skip) { skips[x.skip] = (skips[x.skip] || 0) + 1; continue; }
+        items.push(x);
+        const ck = x.type + "|" + (x.cat || "");
+        if (!cats.has(ck)) cats.set(ck, { type: x.type, name: x.cat, main: x.catMain, n: 0 });
+        cats.get(ck).n++;
+        if (st.map.pay >= 0 && x.pay) { if (!pays.has(x.pay)) pays.set(x.pay, 0); pays.set(x.pay, pays.get(x.pay) + 1); }
+      }
+      for (const [k, c] of cats) {
+        if (!(k in st.catMap)) st.catMap[k] = guessCategory(c.type, c.name, c.main) || (c.name ? "new" : "");
+      }
+      for (const [name] of pays) if (!(name in st.payMap)) st.payMap[name] = guessPayment(name) || "new";
+      const sig = (x) => x.date + "|" + x.type + "|" + x.amount + "|" + (x.name || "");
+      const have = new Set(records.map(sig));
+      let dup = 0;
+      const final = st.skipDup ? items.filter((x) => { if (have.has(sig(x))) { dup++; return false; } return true; }) : items;
+      return { items: final, skips, cats, pays, dup };
+    }
+    function fallbackCat(type) {
+      return (categories.find((c) => c.type === type && c.name === "其他") || firstCategory(type) || {}).id || "";
+    }
+    function runCsvImport() {
+      const st = csvState, plan = csvPlan();
+      if (!plan.items.length) { toast("沒有可以匯入的資料"); return; }
+      takeSnapshot("CSV 匯入前");
+      const batch = "i" + Date.now();
+      const lastGroup = GROUPS[GROUPS.length - 1];
+      const newCat = {}, newPay = {};
+      const catId = (x) => {
+        const k = x.type + "|" + (x.cat || "");
+        const v = st.catMap[k];
+        if (v === "new" && x.cat) {
+          if (!newCat[k]) {
+            const c = { id: "c" + newId(), type: x.type, name: x.cat.slice(0, 20), icon: "🏷️" };
+            if (x.type === "expense") c.group = lastGroup;
+            categories.push(c);
+            newCat[k] = c.id;
+          }
+          return newCat[k];
+        }
+        return categories.some((c) => c.id === v) ? v : fallbackCat(x.type);
+      };
+      const payId = (x) => {
+        if (st.map.pay < 0 || !x.pay) return st.allPay;
+        const v = st.payMap[x.pay];
+        if (v === "new") {
+          if (!newPay[x.pay]) {
+            const p = { id: "p" + newId(), name: x.pay.slice(0, 20), icon: "💳" };
+            p.kind = payKind(p);
+            if (p.kind === "bank") p.icon = "🏦"; else if (p.kind === "cash") p.icon = "💵";
+            payments.push(p);
+            newPay[x.pay] = p.id;
+          }
+          return newPay[x.pay];
+        }
+        return payments.some((p) => p.id === v) ? v : st.allPay;
+      };
+      const before = records.length;
+      for (const x of plan.items) {
+        records.push({ id: newId(), type: x.type, category: catId(x), payment: payId(x), to: "", tag: "", name: x.name, amount: x.amount, date: x.date, note: x.note, imp: batch });
+      }
+      saveRecords(); saveCategories(); savePayments();
+      if ((load(bk("records"), []) || []).length !== records.length) {
+        records.splice(before);
+        toast("手機空間不夠，沒有匯入。可以先到「備份與還原」刪掉自動留的那份再試。");
+        loadBook(); renderAll();
+        return;
+      }
+      const list = load(bk("imports"), []);
+      list.unshift({ id: batch, file: st.fileName, at: today(), n: plan.items.length });
+      store(bk("imports"), list.slice(0, 50));
+      csvState = null;
+      toast("已匯入 " + plan.items.length + " 筆到「" + book().name + "」");
+      renderAll();
+    }
+    function exportCsv() {
+      const esc = (v) => { v = String(v == null ? "" : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      const T = { expense: "支出", income: "收入", transfer: "轉帳" };
+      const lines = [["日期", "類型", "大類", "分類", "帳戶", "轉入帳戶", "項目", "備註", "金額", "標籤"].join(",")];
+      for (const r of records.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id))) {
+        const c = r.type === "transfer" ? null : findCategory(r.category);
+        const t = tags.find((x) => x.id === r.tag);
+        lines.push([r.date, T[r.type], c && c.group || "", c ? c.name : "", findPayment(r.payment).name, r.to ? findPayment(r.to).name : "",
+          r.name, r.note, r.amount, t ? t.name : ""].map(esc).join(","));
+      }
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = el("a", { href: url, download: book().name + "-" + today() + ".csv" });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast("已匯出 " + records.length + " 筆（" + book().name + "）");
+    }
+    function dataSection() {
+      const wrap = el("div", {});
+      const pickBtn = el("label", { class: "small-btn wide-btn", style: "display:block;text-align:center" }, "📂 選擇 CSV 檔匯入",
+        el("input", { type: "file", accept: ".csv,.txt,text/csv", style: "display:none",
+          onchange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) readCsvFile(f); } }));
+      if (!csvState) {
+        wrap.append(el("p", { class: "hint", style: "margin-top:0" }, "從別的記帳 App 匯出 CSV 檔，在這裡匯進來。會匯到目前的帳本「" + book().icon + " " + book().name + "」，要匯到別本先在最上面切換。"), pickBtn);
+      } else {
+        const st = csvState, plan = csvPlan();
+        const colOpts = [["-1", "（沒有這一欄）"]].concat(st.header.map((h, i) => [String(i), (h || "第 " + (i + 1) + " 欄") + (st.rows[0] && st.rows[0][i] ? "（例：" + String(st.rows[0][i]).slice(0, 12) + "）" : "")]));
+        wrap.append(el("p", { class: "hint", style: "margin-top:0" }, "📄 " + st.fileName + "，共 " + st.rows.length + " 列。匯到「" + book().icon + " " + book().name + "」。"));
+        wrap.append(el("div", { class: "acc-group" }, "① 每一欄是什麼（猜錯可以改）"));
+        const grid = el("div", { class: "csv-grid" });
+        for (const [key, label, need] of CSV_FIELDS) {
+          grid.append(el("span", { class: "csv-label" }, label + (need ? " *" : "")),
+            selectOf(colOpts, String(st.map[key]), (v) => { st.map[key] = Number(v); st.catMap = {}; st.payMap = {}; renderSettings(); }));
+        }
+        wrap.append(grid);
+        if (st.map.date < 0 || st.map.amount < 0) {
+          wrap.append(el("p", { class: "hint expense" }, "請選好「日期」和「金額」是哪一欄。"));
+        } else {
+          if (st.map.type < 0) {
+            wrap.append(el("div", { class: "manage-row" }, el("span", { class: "csv-label" }, "金額是正數的是"),
+              seg([["expense", "支出"], ["income", "收入"]], st.posIs, (v) => { st.posIs = v; st.catMap = {}; renderSettings(); })));
+          }
+          // 分類對應
+          if (plan.cats.size) {
+            wrap.append(el("div", { class: "acc-group" }, "② 分類要對到哪裡"));
+            const box = el("div", { class: "csv-map" });
+            for (const [k, c] of plan.cats) {
+              const opts = (c.name ? [["new", "➕ 新增「" + c.name + "」"]] : [["", "其他"]])
+                .concat(categories.filter((x) => x.type === c.type).map((x) => [x.id, x.icon + " " + (x.group ? x.group + "・" : "") + x.name]));
+              box.append(el("div", { class: "csv-map-row" },
+                el("span", {}, (c.type === "income" ? "收入・" : "") + (c.name || "（沒有分類）"), el("small", {}, " " + c.n + " 筆")),
+                selectOf(opts, st.catMap[k], (v) => { st.catMap[k] = v; renderSettings(); })));
+            }
+            wrap.append(box);
+          }
+          // 帳戶對應
+          wrap.append(el("div", { class: "acc-group" }, "③ 帳戶要對到哪裡"));
+          const pbox = el("div", { class: "csv-map" });
+          const payOpts = payments.map((x) => [x.id, x.icon + " " + x.name]);
+          for (const [name, n] of plan.pays) {
+            pbox.append(el("div", { class: "csv-map-row" }, el("span", {}, name, el("small", {}, " " + n + " 筆")),
+              selectOf([["new", "➕ 新增「" + name + "」"]].concat(payOpts), st.payMap[name], (v) => { st.payMap[name] = v; renderSettings(); })));
+          }
+          pbox.append(el("div", { class: "csv-map-row" }, el("span", {}, plan.pays.size ? "沒寫帳戶的" : "全部記到"),
+            selectOf(payOpts, st.allPay, (v) => { st.allPay = v; })));
+          wrap.append(pbox);
+          // 預覽
+          wrap.append(el("div", { class: "acc-group" }, "④ 預覽"));
+          const ex = plan.items.filter((x) => x.type === "expense"), inc = plan.items.filter((x) => x.type === "income");
+          const sk = Object.entries(plan.skips).map(([why, n]) => why + " " + n + " 列").join("、");
+          wrap.append(el("p", { class: "hint", style: "margin:4px 0" },
+            "支出 " + ex.length + " 筆 $" + money(sumOf(ex)) + "，收入 " + inc.length + " 筆 $" + money(sumOf(inc)) +
+            (sk ? "。略過：" + sk + (plan.skips["轉帳"] ? "（轉帳要自己補記）" : "") : "") +
+            (plan.dup ? "。已經記過的 " + plan.dup + " 筆不重複匯入" : "")));
+          const pv = el("div", { class: "csv-preview" });
+          for (const x of plan.items.slice(0, 5)) {
+            const cv = st.catMap[x.type + "|" + (x.cat || "")];
+            const cn = cv === "new" ? x.cat : (findCategory(categories.some((c) => c.id === cv) ? cv : fallbackCat(x.type)) || {}).name;
+            pv.append(el("div", { class: "csv-prev-row" }, el("span", {}, x.date.slice(5).replace("-", "/")),
+              el("span", { class: "csv-prev-name" }, (cn || "") + (x.name ? "・" + x.name : "")),
+              el("span", { class: x.type === "income" ? "income" : "expense" }, (x.type === "income" ? "+" : "-") + "$" + money(x.amount))));
+          }
+          wrap.append(pv);
+          const dupCb = el("input", { type: "checkbox", class: "asset-check", onchange: (e) => { st.skipDup = e.target.checked; renderSettings(); } });
+          dupCb.checked = st.skipDup;
+          wrap.append(el("label", { class: "manage-row", style: "gap:8px" }, dupCb, el("span", { style: "font-size:13px" }, "同一天、同金額、同項目的不重複匯入")));
+        }
+        wrap.append(el("div", { class: "btn-row" },
+          el("button", { class: "small-btn", disabled: st.map.date < 0 || st.map.amount < 0 || !plan.items.length, onclick: runCsvImport }, "匯入 " + plan.items.length + " 筆"),
+          el("button", { class: "small-btn outline", onclick: () => { csvState = null; renderSettings(); } }, "取消")));
+        wrap.append(el("p", { class: "hint" }, "匯入前會自動留一份，弄錯了可以在「備份與還原」還原，或在下面整批刪掉。"));
+      }
+      // 匯入過的批次
+      const list = load(bk("imports"), []).filter((b) => records.some((r) => r.imp === b.id));
+      if (list.length) {
+        wrap.append(el("div", { class: "acc-group" }, "匯入過的資料"));
+        for (const b of list) {
+          const n = records.filter((r) => r.imp === b.id).length;
+          const del = el("button", { class: "text-btn danger" }, "整批刪掉");
+          del.addEventListener("click", () => twoTap(del, "確定？" + n + " 筆", () => {
+            const removed = records.filter((r) => r.imp === b.id);
+            records = records.filter((r) => r.imp !== b.id);
+            saveRecords();
+            undoToast("已刪掉 " + removed.length + " 筆", () => { records.push(...removed); saveRecords(); renderAll(); });
+            renderAll();
+          }));
+          wrap.append(el("div", { class: "manage-row" }, el("span", { style: "flex:1;font-size:13px" }, "📄 " + b.file + "・" + b.at.slice(5).replace("-", "/") + " 匯入・" + n + " 筆"), del));
+        }
+      }
+      wrap.append(el("div", { class: "acc-group" }, "匯出"));
+      wrap.append(el("button", { class: "small-btn outline wide-btn", onclick: exportCsv }, "📤 匯出「" + book().name + "」成 CSV（Excel 可以開）"));
+      return wrap;
+    }
+
     function bookKeys(id) {
       const keys = [];
       for (let i = 0; i < localStorage.length; i++) {
@@ -3179,6 +3509,7 @@
         };
         if (r.recurring) rec.recurring = str(r.recurring, 40);
         if (isKey(r.autopay)) rec.autopay = r.autopay;
+        if (isKey(r.imp)) rec.imp = r.imp;
         out.records.push(rec);
       }
       if (Array.isArray(d.categories)) {
