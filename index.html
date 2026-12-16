@@ -3398,6 +3398,12 @@
       }
       // 匯入過的批次
       const list = load(bk("imports"), []).filter((b) => records.some((r) => r.imp === b.id));
+      // 從備份還原時沒有批次清單，就從紀錄找回來
+      for (const id of new Set(records.filter((r) => r.imp).map((r) => r.imp))) {
+        if (list.some((b) => b.id === id)) continue;
+        const ms = Number(id.slice(1));
+        list.push({ id, file: "匯入的資料", at: ms ? dateText(new Date(ms)) : today() });
+      }
       if (list.length) {
         wrap.append(el("div", { class: "acc-group" }, "匯入過的資料"));
         for (const b of list) {
