@@ -1746,7 +1746,7 @@
       const st = rec && rec.stk;
       if (st) {
         // 跟自動算的一樣就當自動（改股數、價格時會跟著重算），不一樣才是自己打的
-        const cfg = stockCfg(), gross = Math.round((st.shares || 0) * (st.price || 0) * 100) / 100;
+        const cfg = stockCfg(), gross = Math.floor((st.shares || 0) * (st.price || 0) + 1e-6);
         const aFee = gross > 0 ? Math.max(cfg.min, Math.floor(gross * 0.001425 * cfg.disc)) : 0;
         const aTax = gross > 0 ? Math.floor(gross * (/^00/.test(st.code) ? 0.001 : 0.003)) : 0;
         return { mode: st.mode, code: st.code, name: st.name, shares: st.shares ? String(st.shares) : "", price: st.price ? String(st.price) : "",
@@ -1754,12 +1754,18 @@
           tax: st.mode === "sell" && (st.tax || 0) !== aTax ? String(st.tax || 0) : null, focus: "shares" };
       }
       const mode = !rec ? "buy" : rec.category === "s-buy" ? "buy" : rec.category === "s-sell" ? "sell" : rec.category === "s-dividend" ? "div" : "other";
-      return { mode, code: "", name: "", shares: "", price: "", fee: null, tax: null, focus: "shares" };
+      let code = "", name = "";
+      if (rec && mode !== "other" && rec.name) {
+        const p = stkParse(rec.name);
+        code = p.code; name = p.name;
+        if (!code) { const h = stockHoldings(records).list.find((x) => x.name === name && x.code); if (h) code = h.code; }
+      }
+      return { mode, code, name, shares: "", price: "", fee: null, tax: null, focus: "shares" };
     }
     function stkNumbers() {
       const st = entry.stk, cfg = stockCfg();
       const shares = Number(st.shares) || 0, price = Number(st.price) || 0;
-      const gross = Math.round(shares * price * 100) / 100;
+      const gross = Math.floor(shares * price + 1e-6);   // 券商的成交金額是無條件捨去到元
       const autoFee = gross > 0 ? Math.max(cfg.min, Math.floor(gross * 0.001425 * cfg.disc)) : 0;
       const autoTax = st.mode === "sell" && gross > 0 ? Math.floor(gross * (/^00/.test(st.code) ? 0.001 : 0.003)) : 0;
       const fee = st.fee !== null ? Number(st.fee) || 0 : autoFee;
@@ -3497,14 +3503,21 @@
     let csvState = null;
     const CSV_FIELDS = [
       ["date", "日期", true, /日期|date|時間|time|day/i],
+      ["net", "淨收付金額", false, /淨收付|淨額|應收付|實收付|net/i, true],
       ["amount", "金額", true, /金額|amount|價格|金錢|money|數額|價錢|總額/i],
       ["type", "收入/支出", false, /收支|類型|type|種類|收入.?支出|支出.?收入|kind/i],
       ["sub", "子分類", false, /子分類|子類別|小分類|subcat|sub.?category/i],
       ["cat", "分類", false, /分類|類別|category|科目/i],
       ["pay", "帳戶", false, /帳戶|帳號|account|付款|支付|錢包|wallet|payment/i],
       ["name", "項目", false, /項目|名稱|品名|說明|描述|title|item|name|商品|商家/i],
-      ["note", "備註", false, /備註|note|memo|comment|remark/i]
+      ["note", "備註", false, /備註|note|memo|comment|remark/i],
+      ["code", "股票代號", false, /代號|代碼|證券代|symbol|ticker/i, true],
+      ["shares", "股數", false, /股數|數量|shares|qty|quantity/i, true],
+      ["price", "成交價", false, /成交價|單價|成交均價|^價格$|price/i, true],
+      ["fee", "手續費", false, /手續費|fee|commission/i, true],
+      ["tax", "交易稅", false, /交易稅|證交稅|tax/i, true]
     ];
+    const csvFields = () => CSV_FIELDS.filter((f) => !f[4] || book().kind === "stock");
     function parseCSV(text) {
       text = text.replace(/^\uFEFF/, "");
       const first = text.slice(0, text.indexOf("\n") > 0 ? text.indexOf("\n") : text.length);
@@ -3558,7 +3571,7 @@
       const header = rows[0];
       const map = {};
       const used = new Set();
-      for (const [key, , , re] of CSV_FIELDS) {
+      for (const [key, , , re] of csvFields()) {
         const i = header.findIndex((h, j) => !used.has(j) && re.test(h));
         map[key] = i;
         if (i >= 0) used.add(i);
@@ -3577,7 +3590,26 @@
       if (raw === null || raw === 0) return { skip: "沒有金額" };
       let type = "";
       const tv = get("type");
+      // 股票帳本：買進／賣出／股利 直接變成股票紀錄（有代號、股數、價格，算得進持股）
+      if (book().kind === "stock") {
+        const mode = /股利|股息|配息|除息|配股|dividend/i.test(tv) ? "div" : /賣|sell/i.test(tv) ? "sell" : /買|申購|buy/i.test(tv) ? "buy" : "";
+        if (mode) {
+          const num = (k) => { const n = parseAnyAmount(get(k)); return n === null ? null : Math.abs(n); };
+          const sp = stkParse(get("code") ? get("code") + " " + get("name") : get("name"));
+          const code = sp.code, name = (get("code") ? get("name") : sp.name).slice(0, 20);
+          const shares = num("shares") || 0, price = num("price") || 0;
+          const gross = Math.abs(raw), net = num("net");
+          const fee = num("fee") || 0, tax = mode === "sell" ? num("tax") || 0 : 0;
+          const amount = net !== null && net > 0 ? net : mode === "buy" ? gross + fee : mode === "sell" ? gross - fee - tax : gross;
+          const [stype, scat] = STK_MODES[mode];
+          const stk = { mode, code, name };
+          if (mode !== "div" && shares > 0) Object.assign(stk, { shares, price: price || Math.round(gross / shares * 10000) / 10000, fee, tax });
+          return { type: stype, amount: Math.round(amount * 100) / 100, date, fixedCat: categories.some((c) => c.id === scat) ? scat : "", stk,
+            pay: get("pay"), name: ((code ? code + " " : "") + name).trim().slice(0, 60), note: get("note").slice(0, 200) };
+        }
+      }
       if (tv) {
+        if (/賣出/.test(tv)) type = "income"; else if (/買進/.test(tv)) type = "expense"; else
         if (/轉|transfer/i.test(tv)) return { skip: "轉帳" };
         if (/收|income|入帳|進帳|入金/i.test(tv)) type = "income";
         else if (/支|expense|出|花費|消費/i.test(tv)) type = "expense";
@@ -3621,6 +3653,7 @@
         const x = csvRow(r);
         if (x.skip) { skips[x.skip] = (skips[x.skip] || 0) + 1; continue; }
         items.push(x);
+        if (x.fixedCat) { if (st.map.pay >= 0 && x.pay) pays.set(x.pay, (pays.get(x.pay) || 0) + 1); continue; }
         const ck = x.type + "|" + (x.cat || "");
         if (!cats.has(ck)) cats.set(ck, { type: x.type, name: x.cat, main: x.catMain, n: 0 });
         cats.get(ck).n++;
@@ -3647,6 +3680,7 @@
       const lastGroup = GROUPS[GROUPS.length - 1];
       const newCat = {}, newPay = {};
       const catId = (x) => {
+        if (x.fixedCat) return x.fixedCat;
         const k = x.type + "|" + (x.cat || "");
         const v = st.catMap[k];
         if (v === "new" && x.cat) {
@@ -3677,7 +3711,7 @@
       };
       const before = records.length;
       for (const x of plan.items) {
-        records.push({ id: newId(), type: x.type, category: catId(x), payment: payId(x), to: "", tag: "", name: x.name, amount: x.amount, date: x.date, note: x.note, imp: batch });
+        records.push({ id: newId(), type: x.type, category: catId(x), payment: payId(x), to: "", tag: "", name: x.name, amount: x.amount, date: x.date, note: x.note, imp: batch, ...(x.stk ? { stk: x.stk } : {}) });
       }
       saveRecords(); saveCategories(); savePayments();
       if ((load(bk("records"), []) || []).length !== records.length) {
@@ -3723,7 +3757,7 @@
         wrap.append(el("p", { class: "hint", style: "margin-top:0" }, "📄 " + st.fileName + "，共 " + st.rows.length + " 列。匯到「" + book().icon + " " + book().name + "」。"));
         wrap.append(el("div", { class: "acc-group" }, "① 每一欄是什麼（猜錯可以改）"));
         const grid = el("div", { class: "csv-grid" });
-        for (const [key, label, need] of CSV_FIELDS) {
+        for (const [key, label, need] of csvFields()) {
           grid.append(el("span", { class: "csv-label" }, label + (need ? " *" : "")),
             selectOf(colOpts, String(st.map[key]), (v) => { st.map[key] = Number(v); st.catMap = {}; st.payMap = {}; renderSettings(); }));
         }
@@ -3769,10 +3803,10 @@
             (plan.dup ? "。已經記過的 " + plan.dup + " 筆不重複匯入" : "")));
           const pv = el("div", { class: "csv-preview" });
           for (const x of plan.items.slice(0, 5)) {
-            const cv = st.catMap[x.type + "|" + (x.cat || "")];
+            const cv = x.fixedCat || st.catMap[x.type + "|" + (x.cat || "")];
             const cn = cv === "new" ? x.cat : (findCategory(categories.some((c) => c.id === cv) ? cv : fallbackCat(x.type)) || {}).name;
             pv.append(el("div", { class: "csv-prev-row" }, el("span", {}, x.date.slice(5).replace("-", "/")),
-              el("span", { class: "csv-prev-name" }, (cn || "") + (x.name ? "・" + x.name : "")),
+              el("span", { class: "csv-prev-name" }, (cn || "") + (x.name ? "・" + x.name : "") + (x.stk && x.stk.shares ? " " + moneyRaw(x.stk.shares) + " 股" : "")),
               el("span", { class: x.type === "income" ? "income" : "expense" }, (x.type === "income" ? "+" : "-") + "$" + money(x.amount))));
           }
           wrap.append(pv);
