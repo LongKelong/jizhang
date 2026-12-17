@@ -1615,11 +1615,12 @@
             a.pay.id && a.kind !== "debit" ? el("button", { class: "text-btn fix-btn", "aria-label": "對帳：" + a.pay.name,
               onclick: () => { assetFix = open ? "" : key; renderAssets(); } }, open ? "取消" : "對帳") : null));
         if (open) {
-          const inp = el("input", { type: "number", inputmode: "decimal", placeholder: a.kind === "card" ? "還沒繳的填負數，例如 -3000" : "例如 20000",
+          const inp = el("input", { type: "number", inputmode: "decimal", placeholder: a.kind === "card" ? "例如 3000（沒欠填 0）" : "例如 20000",
             "aria-label": a.pay.name + "現在的金額" });
           const save = () => {
             if (inp.value.trim() === "" || !Number.isFinite(Number(inp.value))) { inp.focus(); return; }
-            const target = Math.round(Number(inp.value) * 100) / 100;
+            let target = Math.round(Number(inp.value) * 100) / 100;
+            if (a.kind === "card") target = -Math.abs(target); // 卡片填欠多少，存成負數
             setBalanceNow(a.book.id, a.pay.id, target - a.bal);
             assetFix = "";
             toast(a.pay.name + " 已對好：$" + money(target));
@@ -1627,7 +1628,7 @@
           };
           inp.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
           r.append(el("div", { class: "fix-box" },
-            el("span", { class: "label" }, a.pay.name + "現在" + (a.kind === "card" ? "欠多少？（負數）" : "有多少錢？")),
+            el("span", { class: "label" }, a.pay.name + "現在" + (a.kind === "card" ? "還欠多少？（直接填數字）" : "有多少錢？")),
             el("div", { class: "fix-row" }, inp, el("button", { class: "small-btn", onclick: save }, "儲存")),
             el("p", { class: "hint", style: "margin:4px 0 0" }, "照存摺或網銀上現在的數字填，之前記的紀錄都不會動。")));
           setTimeout(() => inp.focus(), 0);
@@ -3315,9 +3316,9 @@
         if (depth) payBody.append(holder);
         holder.append(manageRow(p, {
           extra: debitOwner(p) ? el("span", { class: "hint", style: "margin:0;flex:none;font-size:12px" }, "直接扣" + debitOwner(p).name) : el("input", {
-            class: "init-input", type: "number", inputmode: "decimal", placeholder: "起始餘額",
-            value: p.initial ? String(p.initial) : "", "aria-label": p.name + "起始餘額",
-            onchange: (e) => { const v = Math.round(Number(e.target.value) * 100) / 100 || 0; if (v) p.initial = v; else delete p.initial; savePayments(); }
+            class: "init-input", type: "number", inputmode: "decimal", placeholder: payKind(p) === "card" ? "目前欠款" : "起始餘額",
+            value: p.initial ? String(payKind(p) === "card" ? -p.initial : p.initial) : "", "aria-label": p.name + (payKind(p) === "card" ? "目前欠款" : "起始餘額"),
+            onchange: (e) => { let v = Math.round(Number(e.target.value) * 100) / 100 || 0; if (payKind(p) === "card") v = -Math.abs(v); if (v) p.initial = v; else delete p.initial; savePayments(); }
           }),
           icon: true, save: savePayments, list: () => payments, used: () => countUsed("payment", p.id),
           remove: () => { payments = payments.filter((x) => x.id !== p.id); savePayments(); }
