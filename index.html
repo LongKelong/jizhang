@@ -350,6 +350,24 @@
     .asset-sum b { font-size: 18px; }
     .asset-book { font-size: 12px; color: var(--sub); margin-left: 4px; font-weight: 400; }
     .asset-out { opacity: .75; }
+    .stock-seg { margin: 0 0 10px; }
+    #stkCode { width: 100%; }
+    .stk-held { font-size: 13px; color: var(--sub); margin: 6px 2px; min-height: 0; }
+    .stk-held:empty { display: none; }
+    .stk-held .text-btn { font-size: 13px; margin-left: 6px; }
+    .stk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .stk-field { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--chip); text-align: left; color: var(--text); }
+    .stk-field small { font-size: 12px; color: var(--sub); }
+    .stk-field b { font-size: 18px; font-weight: 600; }
+    .stk-field b.empty { color: var(--sub); font-weight: 400; font-size: 15px; }
+    .stk-field.active { border-color: var(--accent); background: var(--accent-soft); }
+    .stk-calc { margin-top: 8px; font-size: 13px; color: var(--sub); }
+    .stk-line { display: flex; justify-content: space-between; align-items: center; padding: 3px 2px; }
+    .stk-line .stk-mini { border: 1px dashed var(--line); border-radius: 8px; padding: 2px 8px; background: none; color: var(--text); font-size: 13px; }
+    .stk-line .stk-mini.active { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+    .stk-total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; color: var(--text); font-size: 15px; }
+    .hold-name small, .hold-right small { display: block; font-size: 12px; color: var(--sub); font-weight: 400; }
+    .hold-right { text-align: right; }
     .acc-child { margin-left: 8px; padding-left: 8px; border-left: 2px solid var(--line); }
     .legend-row.acc-child { border-top: none; padding-top: 4px; }
     .bank-left { font-size: 12px; color: var(--sub); text-align: right; margin: 2px 0 4px; }
@@ -516,6 +534,22 @@
         <div id="bookSection">
           <div class="sec-head"><span class="label">記在哪本帳</span></div>
           <div class="chip-row" id="entryBookRow"></div>
+        </div>
+
+        <div id="stockSection" hidden>
+          <div class="seg stock-seg" id="stockSeg">
+            <button data-m="buy">📥 買進</button>
+            <button data-m="sell">📤 賣出</button>
+            <button data-m="div">🎁 股利</button>
+            <button data-m="other">其他</button>
+          </div>
+          <div id="stockFields">
+            <input id="stkCode" placeholder="股票代號，例如 2330 台積電" maxlength="30" list="stkList" autocomplete="off" aria-label="股票代號">
+            <datalist id="stkList"></datalist>
+            <div class="stk-held" id="stkHeld"></div>
+            <div class="stk-grid" id="stkGrid"></div>
+            <div class="stk-calc" id="stkCalc"></div>
+          </div>
         </div>
 
         <div id="catSection">
@@ -819,7 +853,7 @@
         pays: [{ id: "f-acc", name: "經費帳戶", icon: "🏦" }, { id: "f-self", name: "自己先墊", icon: "🙋" }, { id: "f-cash", name: "現金", icon: "💵" }]
       },
       stock: {
-        label: "股票", cats: stockCategories, ex: "投入", inc: "拿回", bal: "損益",
+        label: "股票", cats: stockCategories, ex: "買進", inc: "賣出・股利", bal: "現金進出", segEx: "支出", segInc: "收入",
         pays: [{ id: "s-acc", name: "交割帳戶", icon: "🏦" }]
       }
     };
@@ -1191,8 +1225,8 @@
       }
       // 換了用語的地方
       const l = words();
-      $("#typeSeg [data-type=expense]").textContent = l.ex;
-      $("#typeSeg [data-type=income]").textContent = l.inc;
+      $("#typeSeg [data-type=expense]").textContent = l.segEx || l.ex;
+      $("#typeSeg [data-type=income]").textContent = l.segInc || l.inc;
     }
     function switchBook(id) {
       if (id === currentBook) return;
@@ -1306,6 +1340,7 @@
       const p = findPayment(r.payment);
       const t = findTag(r.tag);
       const subs = [c.name];
+      if (r.stk && r.stk.shares) subs[0] = c.name + " " + moneyRaw(r.stk.shares) + " 股 × " + moneyRaw(r.stk.price);
       if (r.payment) subs.push(p.icon + p.name);
       if (t) subs.push("🏷️" + t.name);
       if (r.recurring) subs.push("🔁固定");
@@ -1340,8 +1375,8 @@
             el("div", {}, el("small", {}, l.ex), el("strong", { class: "expense" }, "$" + money(ex))),
             el("div", {}, el("small", {}, l.inc), el("strong", { class: "income" }, "$" + money(inc))),
             el("div", {}, el("small", {}, l.bal), el("strong", {}, signed(inc - ex)))));
-        if (book().kind !== "normal") {
-          // 經費、股票：看從開始到現在全部加起來
+        if (book().kind === "fund") {
+          // 經費：看從開始到現在全部加起來
           const allEx = sumOf(records.filter((r) => r.type === "expense"));
           const allInc = sumOf(records.filter((r) => r.type === "income"));
           card.append(el("div", { class: "total-line" },
@@ -1359,6 +1394,7 @@
               el("span", { class: left < 0 ? "expense" : "" }, left < 0 ? "超支 $" + money(-left) : "還剩 $" + money(left))),
             el("div", { class: "bar" + (left < 0 ? " over" : "") }, el("div", { style: "width:" + pct + "%" })));
         }
+        if (book().kind === "stock") body.append(holdingsCard());
         body.append(card);
         if (ui.month === monthOf(today())) body.append(moneyCard());
 
@@ -1524,7 +1560,14 @@
       const saving = sum(inc.filter((a) => a.kind !== "card"));
       const owed = -sum(inc.filter((a) => a.kind === "card"));
       const hasCard = inc.some((a) => a.kind === "card" && a.used);
-      const big = hasCard && netMode === "net" ? saving - owed : saving;
+      // 股票持股（照成本算），算進總資產
+      const stockRows = [];
+      for (const b of books.filter((x) => x.kind === "stock" && inTotal(x))) {
+        const recs = b.id === currentBook ? records : readBook(b.id).records;
+        stockHoldings(recs).list.filter((h) => h.shares > 0).forEach((h) => stockRows.push({ book: b, h }));
+      }
+      const stockCost = stockRows.reduce((x, r) => x + r.h.cost, 0);
+      const big = (hasCard && netMode === "net" ? saving - owed : saving) + stockCost;
       const inNames = books.filter(inTotal).map((b) => b.icon + " " + b.name).join("、");
 
       body.append(el("div", { class: "card" },
@@ -1535,6 +1578,7 @@
         el("div", { class: "money-parts" },
           el("span", {}, "銀行 ", el("b", {}, signed(sum(inc.filter((a) => a.kind === "bank"))))),
           el("span", {}, "現金 ", el("b", {}, signed(sum(inc.filter((a) => a.kind === "cash"))))),
+          stockCost ? el("span", {}, "股票（成本） ", el("b", {}, "$" + money(Math.round(stockCost)))) : null,
           hasCard ? el("span", {}, "卡費還沒繳 ", el("b", { class: owed > 0 ? "expense" : "" }, "$" + money(Math.max(0, owed)))) : null),
         el("p", { class: "hint", style: "margin-bottom:0" }, inNames ? "算進去的帳本：" + inNames : "還沒有帳本算進總資產，到下面打勾。")));
 
@@ -1598,6 +1642,18 @@
         body.append(card);
       }
 
+      if (stockRows.length) {
+        const sc = el("div", { class: "card" },
+          el("div", { class: "asset-sum" }, el("h3", {}, "📈 股票持股（照買進成本）"), el("b", {}, "$" + money(Math.round(stockCost)))));
+        for (const { book: b, h } of stockRows) {
+          sc.append(el("div", { class: "legend-row" }, el("button", { class: "legend-line legend-btn",
+            onclick: () => { switchBook(b.id); show("home"); } },
+            el("span", { class: "legend-name" }, (h.code ? h.code + " " : "") + (h.name || ""), el("span", { class: "asset-book" }, moneyRaw(h.shares) + " 股")),
+            el("span", { class: "legend-amt" }, "$" + money(Math.round(h.cost))))));
+        }
+        body.append(sc);
+      }
+
       // 每本帳：要不要算進去
       const bookCard = el("div", { class: "card" },
         el("div", { class: "asset-sum" }, el("h3", {}, "📚 哪些帳本算進總資產")),
@@ -1616,7 +1672,235 @@
           on ? null : el("div", { class: "legend-cmp" }, mine.filter((a) => a.used || Number(a.pay.initial)).map((a) => a.pay.name + " " + signed(a.bal)).join("・") || "還沒有紀錄")));
       }
       body.append(bookCard);
-      body.append(el("p", { class: "hint" }, "股票帳本這裡算的是交割帳戶裡的現金，不含股票現在的市值。點任一個帳戶可以看那本帳的明細。"));
+      body.append(el("p", { class: "hint" }, "股票是照買進成本算，不是現在的市價。點任一個帳戶可以看那本帳的明細。"));
+    }
+
+
+    // =====================================================================
+    // 股票：用股數 × 價格記買賣，自動算手續費和證交稅，看持股
+    // =====================================================================
+    const STK_MODES = { buy: ["expense", "s-buy"], sell: ["income", "s-sell"], div: ["income", "s-dividend"] };
+    function stockCfg() { return Object.assign({ disc: 1, min: 20 }, load(bk("stockCfg"), {})); }
+    function stkParse(v) {
+      v = String(v || "").trim();
+      const m = v.match(/^([0-9A-Za-z]{2,8})(?:\s+|$)(.*)$/);
+      return m ? { code: m[1].toUpperCase(), name: m[2].trim() } : { code: "", name: v };
+    }
+    const stkKeyOf = (s) => s.code || s.name;
+    // 持股：平均成本法。買進加成本，賣出照平均成本扣掉，差額是已實現損益
+    function stockHoldings(recs, skipId) {
+      const map = new Map();
+      let loose = 0;
+      const sorted = recs.filter((r) => r.id !== skipId).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+      for (const r of sorted) {
+        const st = r.stk;
+        if (!st) { if (r.category === "s-buy" || r.category === "s-sell") loose++; continue; }
+        const key = stkKeyOf(st);
+        if (!key) continue;
+        let h = map.get(key);
+        if (!h) { h = { key, code: st.code, name: st.name, shares: 0, cost: 0, realized: 0, div: 0 }; map.set(key, h); }
+        if (st.name) h.name = st.name;
+        if (st.mode === "buy") { h.shares += st.shares; h.cost += r.amount; }
+        else if (st.mode === "sell") {
+          const n = Math.min(st.shares, h.shares);
+          const out = h.shares ? h.cost / h.shares * n : 0;
+          h.realized += r.amount - out;
+          h.shares -= n; h.cost -= out;
+          if (h.shares <= 1e-9) { h.shares = 0; h.cost = 0; }
+        } else if (st.mode === "div") h.div += r.amount;
+      }
+      return { list: [...map.values()], loose };
+    }
+    const stkTrade = () => entry && entry.stk && (entry.stk.mode === "buy" || entry.stk.mode === "sell");
+    function stkInit(rec) {
+      const st = rec && rec.stk;
+      if (st) {
+        // 跟自動算的一樣就當自動（改股數、價格時會跟著重算），不一樣才是自己打的
+        const cfg = stockCfg(), gross = Math.round((st.shares || 0) * (st.price || 0) * 100) / 100;
+        const aFee = gross > 0 ? Math.max(cfg.min, Math.floor(gross * 0.001425 * cfg.disc)) : 0;
+        const aTax = gross > 0 ? Math.floor(gross * (/^00/.test(st.code) ? 0.001 : 0.003)) : 0;
+        return { mode: st.mode, code: st.code, name: st.name, shares: st.shares ? String(st.shares) : "", price: st.price ? String(st.price) : "",
+          fee: st.mode === "div" || (st.fee || 0) === aFee ? null : String(st.fee || 0),
+          tax: st.mode === "sell" && (st.tax || 0) !== aTax ? String(st.tax || 0) : null, focus: "shares" };
+      }
+      const mode = !rec ? "buy" : rec.category === "s-buy" ? "buy" : rec.category === "s-sell" ? "sell" : rec.category === "s-dividend" ? "div" : "other";
+      return { mode, code: "", name: "", shares: "", price: "", fee: null, tax: null, focus: "shares" };
+    }
+    function stkNumbers() {
+      const st = entry.stk, cfg = stockCfg();
+      const shares = Number(st.shares) || 0, price = Number(st.price) || 0;
+      const gross = Math.round(shares * price * 100) / 100;
+      const autoFee = gross > 0 ? Math.max(cfg.min, Math.floor(gross * 0.001425 * cfg.disc)) : 0;
+      const autoTax = st.mode === "sell" && gross > 0 ? Math.floor(gross * (/^00/.test(st.code) ? 0.001 : 0.003)) : 0;
+      const fee = st.fee !== null ? Number(st.fee) || 0 : autoFee;
+      const tax = st.mode === "sell" ? (st.tax !== null ? Number(st.tax) || 0 : autoTax) : 0;
+      const total = st.mode === "buy" ? gross + fee : gross - fee - tax;
+      return { shares, price, gross, fee, tax, autoFee, autoTax, total: Math.round(total * 100) / 100 };
+    }
+    function stkApply() {
+      if (!stkTrade()) return;
+      const n = stkNumbers();
+      entry.expr = n.total > 0 ? String(n.total) : "";
+    }
+    function setStockMode(m) {
+      const st = entry.stk;
+      st.mode = m;
+      if (STK_MODES[m]) {
+        const [type, cat] = STK_MODES[m];
+        entry.type = type;
+        entry.category = categories.some((c) => c.id === cat) ? cat : ((firstCategory(type) || {}).id || "");
+        entry.group = findCategory(entry.category).group || GROUPS[0];
+        if (m === "sell" && st.tax === null) st.tax = null;
+        if (m !== "sell") st.tax = null;
+        st.focus = "shares";
+        if (m === "div") entry.expr = ""; else stkApply();
+      }
+      renderEntry();
+    }
+    function stkHeldNow() {
+      const key = stkKeyOf(stkParse($("#stkCode").value));
+      if (!key) return null;
+      return stockHoldings(records, entry.id).list.find((h) => h.key === key) || null;
+    }
+    function renderStock() {
+      const st = entry.stk;
+      document.querySelectorAll("#stockSeg button").forEach((b) => b.classList.toggle("active", b.dataset.m === st.mode));
+      $("#stockFields").style.display = st.mode === "other" ? "none" : "";
+      if (st.mode === "other") return;
+      const codeIn = $("#stkCode");
+      if (document.activeElement !== codeIn) codeIn.value = (st.code ? st.code + (st.name ? " " + st.name : "") : st.name) || codeIn.value;
+      // 代號建議：持有的、用過的
+      const hold = stockHoldings(records, entry.id);
+      const dl = $("#stkList");
+      dl.innerHTML = "";
+      hold.list.sort((a, b) => b.shares - a.shares).forEach((h) => dl.append(el("option", { value: (h.code ? h.code + " " : "") + (h.name || "") })));
+      const h = stkHeldNow();
+      const held = $("#stkHeld");
+      held.innerHTML = "";
+      if (h && h.shares > 0) {
+        held.append("目前持有 " + moneyRaw(h.shares) + " 股・平均成本 " + moneyRaw(Math.round(h.cost / h.shares * 100) / 100));
+        if (st.mode === "sell") held.append(el("button", { class: "text-btn", type: "button", onclick: () => { st.shares = String(h.shares); stkApply(); renderStock(); renderAmount(); } }, "全部賣出"));
+      } else if (st.mode === "sell" && stkParse(codeIn.value).code) held.append("還沒有這支股票的買進紀錄");
+      const grid = $("#stkGrid"), calcBox = $("#stkCalc");
+      grid.innerHTML = ""; calcBox.innerHTML = "";
+      grid.style.display = calcBox.style.display = st.mode === "div" ? "none" : "";
+      if (st.mode === "div") return;
+      const field = (key, label, unit) => el("button", { class: "stk-field" + (st.focus === key ? " active" : ""), type: "button",
+        onclick: () => { st.focus = key; renderStock(); } },
+        el("small", {}, label), st[key] ? el("b", {}, moneyRaw(Number(st[key])) + (st[key].endsWith(".") ? "." : "") + unit) : el("b", { class: "empty" }, "點這裡輸入"));
+      grid.append(field("shares", "股數（1 張 = 1000 股）", " 股"), field("price", "成交價", " 元"));
+      const n = stkNumbers();
+      const mini = (key, val, auto) => el("button", { class: "stk-mini" + (st.focus === key ? " active" : ""), type: "button",
+        onclick: () => { st.focus = key; renderStock(); } }, "$" + moneyRaw(val) + (st[key] === null ? "（自動）" : ""));
+      calcBox.append(
+        el("div", { class: "stk-line" }, el("span", {}, "成交金額"), el("span", {}, "$" + moneyRaw(n.gross))),
+        el("div", { class: "stk-line" }, el("span", {}, "手續費"), mini("fee", n.fee)));
+      if (st.mode === "sell") calcBox.append(el("div", { class: "stk-line" }, el("span", {}, "證交稅" + (/^00/.test(st.code) ? "（ETF 0.1%）" : "（0.3%）")), mini("tax", n.tax)));
+      calcBox.append(el("div", { class: "stk-line stk-total" },
+        el("span", {}, st.mode === "buy" ? findPayment(entry.payment).name + "扣" : "入" + findPayment(entry.payment).name),
+        el("b", {}, "$" + moneyRaw(Math.max(0, n.total)))));
+      if (st.mode === "sell" && h && h.shares > 0 && n.shares > 0) {
+        const pl = n.total - h.cost / h.shares * Math.min(n.shares, h.shares);
+        calcBox.append(el("div", { class: "stk-line" }, el("span", {}, "這次賺賠（扣掉成本）"), el("b", { class: pl < 0 ? "expense" : "income" }, signed(Math.round(pl)))));
+      }
+    }
+    // 買賣時鍵盤輸入到選中的欄位（股數、價格、手續費、證交稅）
+    function stkKey(k) {
+      const st = entry.stk, f = st.focus;
+      let v = st[f] === null ? "" : String(st[f]);
+      if (k === "AC") v = "";
+      else if (k === "⌫") v = v.slice(0, -1);
+      else if (OPS.includes(k)) return;
+      else if (k === ".") { if (f === "shares" || v.includes(".")) return; v += v === "" ? "0." : "."; }
+      else {
+        if (v === "0") v = "";
+        if (v === "" && k === "00") k = "0";
+        if (v.includes(".") && v.split(".")[1].length + k.length > 2) return;
+        if (v.replace(".", "").length + k.length > 9) return;
+        v += k;
+      }
+      st[f] = (f === "fee" || f === "tax") && v === "" ? null : v;
+      stkApply();
+      renderStock();
+      renderAmount();
+    }
+    document.querySelectorAll("#stockSeg button").forEach((b) => b.addEventListener("click", () => setStockMode(b.dataset.m)));
+    $("#stkCode").addEventListener("input", (e) => {
+      const p = stkParse(e.target.value);
+      entry.stk.code = p.code; entry.stk.name = p.name;
+      if (entry.stk.mode === "sell") entry.stk.tax = entry.stk.tax === null ? null : entry.stk.tax;
+      stkApply(); renderStock(); renderAmount();
+    });
+    $("#stkCode").addEventListener("change", (e) => {
+      // 只打代號：用以前記過的名字補上
+      const p = stkParse(e.target.value);
+      if (p.code && !p.name) {
+        const h = stockHoldings(records).list.find((x) => x.code === p.code);
+        if (h && h.name) { entry.stk.name = h.name; e.target.value = p.code + " " + h.name; }
+      }
+      renderStock(); renderAmount();
+    });
+    // 存檔前：檢查並整理股票資料
+    function stkForSave() {
+      const st = entry.stk;
+      const p = stkParse($("#stkCode").value);
+      if (!p.code && !p.name) { toast("請輸入股票代號，例如 2330"); return false; }
+      if (p.code && !p.name) { const h = stockHoldings(records).list.find((x) => x.code === p.code); if (h && h.name) p.name = h.name; }
+      const out = { mode: st.mode, code: p.code, name: p.name.slice(0, 20) };
+      if (st.mode !== "div") {
+        const n = stkNumbers();
+        if (!(n.shares > 0)) { st.focus = "shares"; renderStock(); toast("請輸入股數"); return false; }
+        if (!(n.price > 0)) { st.focus = "price"; renderStock(); toast("請輸入成交價"); return false; }
+        if (st.mode === "sell") {
+          const h = stockHoldings(records, entry.id).list.find((x) => x.key === stkKeyOf(p));
+          if (!h || h.shares < n.shares) { toast("你只有 " + moneyRaw(h ? h.shares : 0) + " 股，不能賣 " + moneyRaw(n.shares) + " 股"); return false; }
+        }
+        Object.assign(out, { shares: n.shares, price: n.price, fee: n.fee, tax: n.tax });
+      }
+      return { stk: out, name: (p.code ? p.code + (p.name ? " " + p.name : "") : p.name).slice(0, 60) };
+    }
+    // 首頁：持股總覽
+    function holdingsCard() {
+      const { list, loose } = stockHoldings(records);
+      const open = list.filter((h) => h.shares > 0).sort((a, b) => b.cost - a.cost);
+      const closed = list.filter((h) => h.shares <= 0 && (h.realized || h.div));
+      const cost = open.reduce((x, h) => x + h.cost, 0);
+      const realized = list.reduce((x, h) => x + h.realized, 0);
+      const div = list.reduce((x, h) => x + h.div, 0);
+      const card = el("div", { class: "card" },
+        el("div", { class: "asset-sum" }, el("h3", {}, "📈 持股" + (open.length ? " " + open.length + " 支" : "") + "（成本）"), el("b", {}, "$" + money(Math.round(cost)))),
+        el("div", { class: "money-parts" },
+          el("span", {}, "已實現損益 ", el("b", { class: realized < 0 ? "expense" : realized > 0 ? "income" : "" }, signed(Math.round(realized)))),
+          el("span", {}, "股利 ", el("b", {}, "$" + money(div)))));
+      if (!open.length) card.append(el("p", { class: "hint", style: "margin-bottom:0" }, "按下面的 ＋，選「買進」，輸入代號、股數、價格，就會在這裡看到持股。"));
+      const look = (h) => { ui.search = h.code || h.name; $("#searchInput").value = ui.search; $("#searchBar").classList.add("open"); renderHome(); };
+      for (const h of open) {
+        card.append(el("div", { class: "legend-row" }, el("button", { class: "legend-line legend-btn", onclick: () => look(h) },
+          el("span", { class: "legend-name hold-name" }, (h.code ? h.code + " " : "") + (h.name || ""),
+            el("small", {}, "平均成本 " + moneyRaw(Math.round(h.cost / h.shares * 100) / 100) + (h.realized ? "・已實現 " + signed(Math.round(h.realized)) : "") + (h.div ? "・股利 $" + money(h.div) : ""))),
+          el("span", { class: "legend-amt hold-right" }, moneyRaw(h.shares) + " 股", el("small", {}, "成本 $" + money(Math.round(h.cost)))))));
+      }
+      if (closed.length) {
+        const d = el("details", { class: "closed-list" }, el("summary", { class: "acc-group" }, "已經賣光的 " + closed.length + " 支"));
+        for (const h of closed) {
+          d.append(el("div", { class: "legend-row" }, el("button", { class: "legend-line legend-btn", onclick: () => look(h) },
+            el("span", { class: "legend-name" }, (h.code ? h.code + " " : "") + (h.name || "")),
+            el("span", { class: "legend-amt " + (h.realized < 0 ? "expense" : "income") }, signed(Math.round(h.realized + h.div))))));
+        }
+        card.append(d);
+      }
+      if (loose) card.append(el("p", { class: "hint", style: "margin-bottom:0" }, "有 " + loose + " 筆舊的買賣紀錄沒有代號和股數，不算進持股。點開那筆，選「買進」或「賣出」補上就會算進來。"));
+      return card;
+    }
+    function stockSection() {
+      const cfg = stockCfg();
+      const save = (k, v) => { const c = stockCfg(); c[k] = Number(v); store(bk("stockCfg"), c); toast("已更新"); };
+      const discs = [[1, "沒有折扣"], [0.9, "9 折"], [0.8, "8 折"], [0.7, "7 折"], [0.65, "65 折"], [0.6, "6 折"], [0.5, "5 折"], [0.38, "38 折"], [0.35, "35 折"], [0.3, "3 折"], [0.28, "28 折"], [0.25, "25 折"], [0.2, "2 折"]];
+      return el("div", {},
+        el("p", { class: "hint", style: "margin-top:0" }, "買賣時自動算：手續費 = 成交金額 × 0.1425% × 折扣（不到最低就收最低）；賣出證交稅 0.3%，00 開頭的 ETF 是 0.1%。記的時候也可以點手續費自己改。"),
+        el("div", { class: "csv-grid" },
+          el("span", { class: "csv-label" }, "手續費折扣"), selectOf(discs, cfg.disc, (v) => save("disc", v)),
+          el("span", { class: "csv-label" }, "最低手續費"), selectOf([[20, "20 元"], [10, "10 元"], [5, "5 元"], [1, "1 元"], [0, "沒有最低"]], cfg.min, (v) => save("min", v))));
     }
 
     function setCurrentTag(id) { currentTag = id; store(bk("currentTag"), id); }
@@ -1652,6 +1936,14 @@
       }
       entry.group = findCategory(entry.category).group || GROUPS[0];
       entry.fromBook = currentBook;           // 這筆原本在哪本帳（改到別本帳時要從原本的拿掉）
+      entry.stk = book().kind === "stock" ? stkInit(rec) : null;
+      $("#stkCode").value = "";
+      if (entry.stk && !rec && STK_MODES[entry.stk.mode]) {
+        const [type, cat] = STK_MODES[entry.stk.mode];
+        entry.type = type;
+        if (categories.some((c) => c.id === cat)) entry.category = cat;
+        entry.group = findCategory(entry.category).group || GROUPS[0];
+      }
       $("#entryDelete").style.visibility = entry.id ? "visible" : "hidden";
       $("#entryCopy").style.display = entry.id ? "" : "none";
       renderEntry();
@@ -1724,6 +2016,7 @@
         entry.to = "";
         entry.tag = currentTag;
       }
+      entry.stk = book().kind === "stock" ? Object.assign(stkInit(null), { mode: "other" }) : null;
       renderEntry();
       toast("改記在「" + book().name + "」");
     }
@@ -1736,6 +2029,16 @@
       $("#catSection").style.display = isTransfer ? "none" : "";
       $("#tagSection").style.display = isTransfer ? "none" : "";
       $("#toSection").style.display = isTransfer ? "" : "none";
+      const stockBook = book().kind === "stock";
+      if (stockBook && !entry.stk) entry.stk = stkInit(null);
+      if (!stockBook) entry.stk = null;
+      $("#stockSection").hidden = !stockBook;
+      const stkMode = stockBook ? entry.stk.mode : "other";
+      $("#typeSeg").style.visibility = stkMode !== "other" ? "hidden" : "";
+      if (stkMode !== "other") $("#catSection").style.display = "none";
+      $("#entryName").style.display = stkMode !== "other" ? "none" : "";
+      $("#nameChips").style.display = stkMode !== "other" ? "none" : "";
+      if (stockBook) renderStock();
       renderCategories();
       renderPayments();
       renderTags();
@@ -2073,6 +2376,7 @@
       const last = e.slice(-1);
       const cur = e.split(/[+−×÷]/).pop();       // 正在輸入的那個數字
       if (k === "OK") { saveEntry(); return; }
+      if (stkTrade()) { stkKey(k); return; }
       if (k === "AC") e = "";
       else if (k === "⌫") e = e.slice(0, -1);
       else if (OPS.includes(k)) {
@@ -2148,6 +2452,10 @@
         $("#amountCat").textContent = findPayment(entry.payment).icon + " → " + (entry.to ? findPayment(entry.to).icon : "❔");
       } else {
         $("#amountCat").textContent = entry.category ? c.icon + " " + c.name : "請選分類";
+        if (entry.stk && STK_MODES[entry.stk.mode]) {
+          const p = stkParse($("#stkCode").value);
+          $("#amountCat").textContent = c.icon + " " + c.name + (p.code || p.name ? " " + (p.code + " " + p.name).trim() : "");
+        }
       }
       const v = calc(entry.expr);
       const hasOp = /[+−×÷]/.test(entry.expr);
@@ -2180,12 +2488,15 @@
         const ok = (id) => payments.some((p) => p.id === id);
         if (!ok(entry.payment) || !ok(entry.to) || entry.payment === entry.to) { toast("請選兩個不同的帳戶"); return; }
       } else if (!categories.some((c) => c.id === entry.category)) { toast("請先選一個分類"); return; }
+      const stkSave = entry.stk && STK_MODES[entry.stk.mode] && book().kind === "stock" ? stkForSave() : null;
+      if (stkSave === false) return;
       const data = {
         type: entry.type, category: isTransfer ? "" : entry.category, payment: entry.payment,
         to: isTransfer ? entry.to : "", tag: isTransfer ? "" : entry.tag,
         date: entry.date, amount: amount,
         name: $("#entryName").value.trim(), note: $("#entryNote").value.trim()
       };
+      if (stkSave) { data.name = stkSave.name; data.stk = stkSave.stk; }
       let msg;
       if (entry.id && entry.fromBook !== currentBook) {
         // 從原本的帳本拿掉，放進現在這本
@@ -2194,7 +2505,9 @@
         records.push(Object.assign({ id: entry.id }, data));
         msg = "已移到「" + book().name + "」";
       } else if (entry.id) {
-        Object.assign(records.find((r) => r.id === entry.id), data);
+        const target = records.find((r) => r.id === entry.id);
+        Object.assign(target, data);
+        if (!data.stk) delete target.stk;
         msg = "已更新";
       } else {
         records.push(Object.assign({ id: newId() }, data));
@@ -2896,6 +3209,8 @@
         body.append(el("p", { class: "hint" }, "下面的設定只套用在「" + book().icon + " " + book().name + "」。要改別本帳，先在最上面切換。"));
       }
 
+      if (book().kind === "stock") body.append(section("stock", "📈 股票設定（手續費）", stockSection()));
+
       // ---- 固定收支 ----
       body.append(section("recurring", "🔁 固定收支", recurringSection()));
 
@@ -3115,7 +3430,7 @@
       clearBtn.addEventListener("click", () => twoTap(clearBtn, "再按一次就會全部清除", () => {
         takeSnapshot("清除前");
         for (const b of books) if (b.id !== "main") bookKeys(b.id).forEach((k) => localStorage.removeItem(k));
-        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts", "netMode", "acctSetup1", "acctSetup2", "lastCard", "imports"]
+        ["records", "categories", "categories2", "payments", "tags", "currentTag", "budget", "recurring", "lastPick", "lastBackup", "backupSnooze", "books", "currentBook", "lock", "lockFails", "hideAmounts", "netMode", "acctSetup1", "acctSetup2", "lastCard", "imports", "stockCfg"]
           .forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* 忽略 */ } });
         location.reload();
       }));
@@ -3633,6 +3948,14 @@
         if (r.recurring) rec.recurring = str(r.recurring, 40);
         if (isKey(r.autopay)) rec.autopay = r.autopay;
         if (isKey(r.imp)) rec.imp = r.imp;
+        if (isObj(r.stk) && ["buy", "sell", "div"].includes(r.stk.mode)) {
+          const st = { mode: r.stk.mode, code: str(r.stk.code, 10), name: str(r.stk.name, 20) };
+          const sh = numIn(r.stk.shares, 0.0001, 1e10), pr = numIn(r.stk.price, 0.0001, 1e8);
+          if (st.mode === "div" || (sh && pr)) {
+            if (st.mode !== "div") Object.assign(st, { shares: sh, price: pr, fee: numIn(r.stk.fee, 0, 1e10) || 0, tax: numIn(r.stk.tax, 0, 1e10) || 0 });
+            if (st.code || st.name) rec.stk = st;
+          }
+        }
         out.records.push(rec);
       }
       if (Array.isArray(d.categories)) {
