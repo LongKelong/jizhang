@@ -32,7 +32,7 @@
       const name = dark ? "dark" : "light";
       if (document.documentElement.dataset.theme === name) return;
       document.documentElement.dataset.theme = name;
-      document.querySelector('meta[name="theme-color"]').content = dark ? "#151b20" : "#f0f3fa";
+      document.querySelector('meta[name="theme-color"]').content = dark ? "#3c4d55" : "#f0f3fa";
     }
     applyTheme();
     setInterval(applyTheme, 20000);   // App 開著時，時間到了也會換
@@ -65,27 +65,48 @@
       --on-accent: #25313a;
       --on-expense: #ffffff;
       --shadow: 0 1px 3px rgba(40, 55, 70, .08);
+      --c0: #a0c3df;
+      --c1: #58798f;
+      --c2: #aabcc0;
+      --c3: #7fa3b8;
+      --c4: #cbdadd;
+      --c5: #4a6474;
+      --c6: #9daab2;
+      --c7: #6f9ea6;
+      --c8: #bccfe4;
+      --c9: #7d8c99;
     }
+    /* 深色用 January 色票第二排六色，卡片比背景再深一點，字才清楚 */
     :root[data-theme="dark"] {
       color-scheme: dark;
-      --bg: #151b20;
-      --card: #212a31;
+      --bg: #3c4d55;
+      --card: #2e3c43;
       --text: #f0f3fa;
-      --sub: #a9b5bd;
-      --line: #37444d;
-      --accent: #a0c3df;
-      --accent-text: #a0c3df;
-      --accent-mid: #a0c3df;
-      --accent-soft: #30444f;
-      --expense: #d6dde3;
-      --expense-soft: #35414a;
-      --expense-fill: #80909b;
-      --income: #a0c3df;
-      --income-fill: #a0c3df;
-      --chip: #2c373f;
-      --on-accent: #151b20;
-      --on-expense: #151b20;
+      --sub: #c6cdd3;
+      --line: #4d626c;
+      --accent: #b1c1d0;
+      --accent-text: #cbd7e2;
+      --accent-mid: #b1c1d0;
+      --accent-soft: #435d68;
+      --expense: #c6cdd3;
+      --expense-soft: #46575f;
+      --expense-fill: #5a7e8c;
+      --income: #a3d0e2;
+      --income-fill: #b1c1d0;
+      --chip: #41535c;
+      --on-accent: #25313a;
+      --on-expense: #25313a;
       --shadow: none;
+      --c0: #b1c1d0;
+      --c1: #5a7e8c;
+      --c2: #a7b5c0;
+      --c3: #7ba3b3;
+      --c4: #c6cdd3;
+      --c5: #6b8796;
+      --c6: #909ea7;
+      --c7: #86b3bd;
+      --c8: #d3dfea;
+      --c9: #75848e;
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -2637,7 +2658,7 @@
     // =====================================================================
     // 7. 報表
     // =====================================================================
-    const COLORS = ["#a0c3df", "#58798f", "#aabcc0", "#7fa3b8", "#cbdadd", "#4a6474", "#9daab2", "#6f9ea6", "#bccfe4", "#7d8c99"];
+    const COLORS = Array.from({ length: 10 }, (_, i) => "var(--c" + i + ")");
 
     // 把紀錄照「分類 / 付款方式 / 標籤」分組加總，從大到小排
     function breakdown(recs, dim) {
