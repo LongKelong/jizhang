@@ -6,7 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#eef2f7">
+  <meta name="theme-color" content="#f0f3fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151b20" media="(prefers-color-scheme: dark)">
   <!-- 讓 iPhone「加入主畫面」後像一個真的 App -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -18,36 +19,49 @@
   <title>我的記帳本</title>
 
   <style>
-    /* ========== 顏色：淺色和深色模式各一套 ========== */
+    /* ========== 顏色：跟著手機的淺色／深色自動切換 ==========
+       淺色用 January 色票最下面一排六色；那六色太淡不能當文字，
+       所以文字和外框用同色系加深的（accent-text、expense、income）。 */
     :root {
-      --bg: #eef2f7;
+      color-scheme: light dark;
+      --bg: #f0f3fa;
       --card: #ffffff;
-      --text: #282d30;
-      --sub: #6e737a;
+      --text: #25313a;
+      --sub: #505e68;
       --line: #d6dde3;
-      --accent: #5a7d8b;
-      --accent-soft: #dbe6ec;
-      --expense: #7b6e62;
-      --expense-soft: #e0d8cf;
-      --income: #3f6878;
-      --chip: #e4e9ee;
-      --on-accent: #ffffff;
-      --shadow: 0 1px 3px rgba(40, 50, 60, .08);
+      --accent: #a0c3df;
+      --accent-text: #34607f;
+      --accent-mid: #6c9fc4;
+      --accent-soft: #cbdadd;
+      --expense: #4e5d68;
+      --expense-soft: #d6dde3;
+      --expense-fill: #6b7a85;
+      --income: #275d84;
+      --income-fill: #a0c3df;
+      --chip: #e3e9ef;
+      --on-accent: #25313a;
+      --on-expense: #ffffff;
+      --shadow: 0 1px 3px rgba(40, 55, 70, .08);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #1c1c1e;
-        --card: #282d30;
-        --text: #eef2f7;
-        --sub: #a0a3a8;
-        --line: #3a4248;
-        --accent: #9fc1dd;
-        --accent-soft: #33434d;
-        --expense: #cac2ba;
-        --expense-soft: #403833;
-        --income: #a5c8d6;
-        --chip: #33393d;
-        --on-accent: #1c1c1e;
+        --bg: #151b20;
+        --card: #212a31;
+        --text: #f0f3fa;
+        --sub: #a9b5bd;
+        --line: #37444d;
+        --accent: #a0c3df;
+        --accent-text: #a0c3df;
+        --accent-mid: #a0c3df;
+        --accent-soft: #30444f;
+        --expense: #d6dde3;
+        --expense-soft: #35414a;
+        --expense-fill: #80909b;
+        --income: #a0c3df;
+        --income-fill: #a0c3df;
+        --chip: #2c373f;
+        --on-accent: #151b20;
+        --on-expense: #151b20;
         --shadow: none;
       }
     }
@@ -77,7 +91,7 @@
       background: var(--card);
       font-size: 16px; /* 16px 以上，iPhone 點輸入框才不會自動放大 */
     }
-    input:focus, select:focus { outline: none; border-color: var(--accent); }
+    input:focus, select:focus { outline: none; border-color: var(--accent-text); }
 
     .app {
       max-width: 480px;
@@ -98,7 +112,7 @@
       font-size: 20px; line-height: 1; color: var(--text);
     }
     .icon-btn:active { background: var(--chip); }
-    .text-btn { border: none; background: none; color: var(--accent); font-size: 14px; padding: 4px 6px; }
+    .text-btn { border: none; background: none; color: var(--accent-text); font-size: 14px; padding: 4px 6px; }
     .text-btn.danger { color: var(--expense); }
 
     .card {
@@ -120,7 +134,7 @@
     .summary strong { font-size: 19px; }
 
     .bar { height: 8px; background: var(--chip); border-radius: 4px; overflow: hidden; margin-top: 6px; }
-    .bar > div { height: 100%; border-radius: 4px; background: var(--accent); }
+    .bar > div { height: 100%; border-radius: 4px; background: var(--accent-mid); }
     .bar.over > div { background: var(--expense); }
     .bar.thin { height: 5px; margin-top: 4px; }
 
@@ -130,7 +144,7 @@
       flex: none; border: 1px solid var(--line); background: var(--card); color: var(--muted);
       border-radius: 999px; padding: 6px 12px; font-size: 14px;
     }
-    .book-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+    .book-btn.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
     .total-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--muted); }
     .total-line b { color: var(--text); }
     .seg { display: flex; background: var(--chip); border-radius: 12px; padding: 3px; gap: 2px; margin-bottom: 10px; }
@@ -149,10 +163,10 @@
       border: 1.5px solid var(--line); background: var(--card); border-radius: 999px;
       padding: 6px 12px; font-size: 14px;
     }
-    .chip.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .chip.selected { border-color: var(--accent-text); background: var(--accent-soft); }
     .chip.add { border-style: dashed; color: var(--sub); }
     .chip:disabled { opacity: .35; cursor: default; }
-    .chip.editing, .cat.editing { border-style: dashed; border-color: var(--accent); color: var(--accent); }
+    .chip.editing, .cat.editing { border-style: dashed; border-color: var(--accent-text); color: var(--accent-text); }
     .chip.editing.selected, .cat.editing.selected { border-style: solid; background: var(--accent-soft); }
     .item-edit {
       flex-basis: 100%; grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
@@ -162,13 +176,13 @@
     .item-edit select { flex: 1 1 100%; }
     .item-edit .btn-row { flex-basis: 100%; margin: 2px 0 0; }
     .edit-hint { font-size: 13px; color: var(--sub); margin: 0 0 6px; }
-    .armed { background: var(--expense) !important; border-color: var(--expense) !important; color: var(--on-accent) !important; }
+    .armed { background: var(--expense) !important; border-color: var(--expense) !important; color: var(--on-expense) !important; }
 
     .small-btn {
       border: 1.5px solid var(--accent); background: var(--accent); color: var(--on-accent);
       border-radius: 10px; padding: 8px 14px; font-size: 14px; white-space: nowrap;
     }
-    .small-btn.outline { background: none; color: var(--accent); }
+    .small-btn.outline { border-color: var(--accent-text); background: none; color: var(--accent-text); }
     .small-btn.danger { border-color: var(--expense); background: none; color: var(--expense); }
     .wide-btn { width: 100%; padding: 12px; font-size: 15px; }
 
@@ -215,7 +229,7 @@
       gap: 1px; font-size: 11px; color: var(--sub); padding: 4px 0;
     }
     .tab span { font-size: 21px; filter: grayscale(1); opacity: .55; }
-    .tab.active { color: var(--accent); font-weight: 600; }
+    .tab.active { color: var(--accent-text); font-weight: 600; }
     .tab.active span { filter: none; opacity: 1; }
     .fab {
       justify-self: center; width: 58px; height: 58px; border-radius: 50%; border: none;
@@ -240,7 +254,7 @@
     .sheet-top .seg { margin: 0; }
     #typeSeg button.active[data-type="expense"] { color: var(--expense); }
     #typeSeg button.active[data-type="income"] { color: var(--income); }
-    #typeSeg button.active[data-type="transfer"] { color: var(--accent); }
+    #typeSeg button.active[data-type="transfer"] { color: var(--accent-text); }
     .amount-val.transfer, .rec-amt.transfer { color: var(--sub); }
     #entryDelete { justify-self: end; white-space: nowrap; border-radius: 8px; }
     .sheet-scroll { flex: 1; overflow-y: auto; padding: 4px 16px 12px; -webkit-overflow-scrolling: touch; }
@@ -260,7 +274,7 @@
       padding: 8px 2px; font-size: 13px;
     }
     .cat .icon { font-size: 24px; line-height: 1.2; }
-    .cat.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .cat.selected { border-color: var(--accent-text); background: var(--accent-soft); }
     .cat.add { border-style: dashed; color: var(--sub); }
 
     .inline-form { display: none; gap: 6px; margin-top: 8px; }
@@ -297,7 +311,7 @@
       font-size: 20px; font-weight: 500;
     }
     .key:active { filter: brightness(.92); }
-    .key.op { color: var(--accent); font-weight: 700; }
+    .key.op { color: var(--accent-text); font-weight: 700; }
     .key.ok { grid-row: span 2; height: auto; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; }
 
     /* ========== 報表 ========== */
@@ -360,11 +374,11 @@
     .stk-field small { font-size: 12px; color: var(--sub); }
     .stk-field b { font-size: 18px; font-weight: 600; }
     .stk-field b.empty { color: var(--sub); font-weight: 400; font-size: 15px; }
-    .stk-field.active { border-color: var(--accent); background: var(--accent-soft); }
+    .stk-field.active { border-color: var(--accent-text); background: var(--accent-soft); }
     .stk-calc { margin-top: 8px; font-size: 13px; color: var(--sub); }
     .stk-line { display: flex; justify-content: space-between; align-items: center; padding: 3px 2px; }
     .stk-line .stk-mini { border: 1px dashed var(--line); border-radius: 8px; padding: 2px 8px; background: none; color: var(--text); font-size: 13px; }
-    .stk-line .stk-mini.active { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+    .stk-line .stk-mini.active { border-style: solid; border-color: var(--accent-text); background: var(--accent-soft); }
     .stk-total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; color: var(--text); font-size: 15px; }
     .hold-name small, .hold-right small { display: block; font-size: 12px; color: var(--sub); font-weight: 400; }
     .hold-right { text-align: right; }
@@ -391,9 +405,9 @@
     .fix-box .label { font-size: 13px; color: var(--sub); }
     .fix-row { display: flex; gap: 8px; margin-top: 6px; }
     .fix-row input { flex: 1; min-width: 0; }
-    .asset-check { width: 22px; height: 22px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
+    .asset-check { width: 22px; height: 22px; flex: none; margin: 0; padding: 0; accent-color: var(--accent-text); }
     label.legend-line { cursor: pointer; }
-    .money-link { font-size: 13px; color: var(--accent); margin-top: 6px; }
+    .money-link { font-size: 13px; color: var(--accent-text); margin-top: 6px; }
     .init-input { flex: 0 0 84px !important; width: 84px; text-align: right; padding: 8px !important; }
     .budget-line { display: flex; justify-content: space-between; font-size: 13px; color: var(--sub); margin-top: 6px; }
     .budget-row { padding: 10px 0; border-top: 1px solid var(--line); }
@@ -438,15 +452,15 @@
     .lock-icon { font-size: 40px; }
     .lock-title { font-size: 18px; font-weight: 700; margin: 8px 0 14px; }
     .lock-dots { display: flex; justify-content: center; gap: 12px; height: 16px; margin-bottom: 10px; }
-    .lock-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); }
-    .lock-dots i.on { background: var(--accent); }
+    .lock-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent-text); }
+    .lock-dots i.on { background: var(--accent-text); }
     .lock-msg { min-height: 40px; font-size: 13px; color: var(--expense); white-space: pre-line; }
     .lock-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0 16px; }
     .lock-keys button {
       height: 58px; border-radius: 16px; border: none; background: var(--card); color: var(--text);
       font-size: 22px; box-shadow: 0 1px 2px rgba(0,0,0,.08);
     }
-    .lock-keys button.ok { background: var(--accent); color: #fff; font-size: 16px; font-weight: 700; }
+    .lock-keys button.ok { background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 700; }
     .lock-keys button:disabled { opacity: .4; }
     .lock-bio { width: 100%; margin-bottom: 10px; }
     .lock-bio[hidden] { display: none; }
@@ -2601,7 +2615,7 @@
     // =====================================================================
     // 7. 報表
     // =====================================================================
-    const COLORS = ["#5a7d8b", "#a39b8f", "#9fc1dd", "#7b6e62", "#8b9ba6", "#cac2ba", "#3a4c55", "#a8bbbc", "#56636e", "#4e4540"];
+    const COLORS = ["#a0c3df", "#58798f", "#aabcc0", "#7fa3b8", "#cbdadd", "#4a6474", "#9daab2", "#6f9ea6", "#bccfe4", "#7d8c99"];
 
     // 把紀錄照「分類 / 付款方式 / 標籤」分組加總，從大到小排
     function breakdown(recs, dim) {
@@ -2636,7 +2650,7 @@
       }
       const sorted = Object.values(tops).sort((a, b) => b.total - a.total);
       sorted.forEach((t, i) => {
-        t.color = COLORS[i] || "#bbb3a9";
+        t.color = COLORS[i] || "#b4bfc6";
         if (t.children) t.children = Object.values(t.children).sort((a, b) => b.total - a.total);
       });
       return sorted;
@@ -2886,8 +2900,8 @@
       });
       for (let i = 0; i < n; i++) {
         const x = L + unit * i + unit / 2;
-        if (ex[i]) svg += '<rect x="' + (x - bw) + '" y="' + y(ex[i]) + '" width="' + bw + '" height="' + (y(0) - y(ex[i])) + '" rx="1.5" fill="var(--expense)"/>';
-        if (inc[i]) svg += '<rect x="' + x + '" y="' + y(inc[i]) + '" width="' + bw + '" height="' + (y(0) - y(inc[i])) + '" rx="1.5" fill="var(--income)"/>';
+        if (ex[i]) svg += '<rect x="' + (x - bw) + '" y="' + y(ex[i]) + '" width="' + bw + '" height="' + (y(0) - y(ex[i])) + '" rx="1.5" fill="var(--expense-fill)"/>';
+        if (inc[i]) svg += '<rect x="' + x + '" y="' + y(inc[i]) + '" width="' + bw + '" height="' + (y(0) - y(inc[i])) + '" rx="1.5" fill="var(--income-fill)"/>';
         const showLabel = isYear || i === 0 || (i + 1) % 5 === 0;
         if (showLabel) svg += '<text x="' + x + '" y="' + (H - 6) + '" text-anchor="middle" font-size="10" fill="var(--sub)">' + (i + 1) + "</text>";
       }
@@ -2895,8 +2909,8 @@
         el("h3", {}, isYear ? "每個月" : "每一天"),
         el("div", { html: '<svg class="bars" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="支出和收入長條圖">' + svg + "</svg>" }),
         el("div", { class: "chart-legend" },
-          el("span", {}, el("i", { style: "background:var(--expense)" }), words().ex),
-          el("span", {}, el("i", { style: "background:var(--income)" }), words().inc))));
+          el("span", {}, el("i", { style: "background:var(--expense-fill)" }), words().ex),
+          el("span", {}, el("i", { style: "background:var(--income-fill)" }), words().inc))));
 
       // 明細表
       const list = el("div", { class: "card" }, el("h3", {}, isYear ? "每月結餘" : "每日結餘"));
