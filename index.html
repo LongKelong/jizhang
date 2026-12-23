@@ -1864,7 +1864,7 @@
         const aTax = gross > 0 ? Math.floor(gross * (/^00/.test(st.code) ? 0.001 : 0.003)) : 0;
         return { mode: st.mode, code: st.code, name: st.name, shares: st.shares ? String(st.shares) : "", price: st.price ? String(st.price) : "",
           fee: st.mode === "div" || (st.fee || 0) === aFee ? null : String(st.fee || 0),
-          tax: st.mode === "sell" && (st.tax || 0) !== aTax ? String(st.tax || 0) : null, focus: "shares" };
+          tax: st.mode === "sell" && (st.tax || 0) !== aTax ? String(st.tax || 0) : null, net: null, focus: "shares" };
       }
       const mode = !rec ? "buy" : rec.category === "s-buy" ? "buy" : rec.category === "s-sell" ? "sell" : rec.category === "s-dividend" ? "div" : "other";
       let code = "", name = "";
@@ -1873,7 +1873,7 @@
         code = p.code; name = p.name;
         if (!code) { const h = stockHoldings(records).list.find((x) => x.name === name && x.code); if (h) code = h.code; }
       }
-      return { mode, code, name, shares: "", price: "", fee: null, tax: null, focus: "shares" };
+      return { mode, code, name, shares: "", price: "", fee: null, tax: null, net: null, focus: "shares" };
     }
     function stkNumbers() {
       const st = entry.stk, cfg = stockCfg();
@@ -1881,10 +1881,17 @@
       const gross = Math.floor(shares * price + 1e-6);   // 券商的成交金額是無條件捨去到元
       const autoFee = gross > 0 ? Math.max(cfg.min, Math.floor(gross * 0.001425 * cfg.disc)) : 0;
       const autoTax = st.mode === "sell" && gross > 0 ? Math.floor(gross * (/^00/.test(st.code) ? 0.001 : 0.003)) : 0;
-      const fee = st.fee !== null ? Number(st.fee) || 0 : autoFee;
-      const tax = st.mode === "sell" ? (st.tax !== null ? Number(st.tax) || 0 : autoTax) : 0;
-      const total = st.mode === "buy" ? gross + fee : gross - fee - tax;
-      return { shares, price, gross, fee, tax, autoFee, autoTax, total: Math.round(total * 100) / 100 };
+      let fee = st.fee !== null ? Number(st.fee) || 0 : autoFee;
+      let tax = st.mode === "sell" ? (st.tax !== null ? Number(st.tax) || 0 : autoTax) : 0;
+      // 直接填對帳單上的淨收付：手續費照差額反推，金額一定跟對帳單一樣
+      const net = st.net != null && st.net !== "" && gross > 0 ? Number(st.net) || 0 : null;
+      if (net !== null) {
+        const r2 = (x) => Math.round(x * 100) / 100;
+        if (st.mode === "buy") fee = Math.max(0, r2(net - gross));
+        else { fee = r2(gross - tax - net); if (fee < 0) { tax = Math.max(0, r2(gross - net)); fee = 0; } }
+      }
+      const total = net !== null ? net : st.mode === "buy" ? gross + fee : gross - fee - tax;
+      return { shares, price, gross, fee, tax, autoFee, autoTax, net, total: Math.round(total * 100) / 100 };
     }
     function stkApply() {
       if (!stkTrade()) return;
@@ -1939,15 +1946,18 @@
         el("small", {}, label), st[key] ? el("b", {}, moneyRaw(Number(st[key])) + (st[key].endsWith(".") ? "." : "") + unit) : el("b", { class: "empty" }, "點這裡輸入"));
       grid.append(field("shares", "股數（1 張 = 1000 股）", " 股"), field("price", "成交價", " 元"));
       const n = stkNumbers();
-      const mini = (key, val, auto) => el("button", { class: "stk-mini" + (st.focus === key ? " active" : ""), type: "button",
-        onclick: () => { st.focus = key; renderStock(); } }, "$" + moneyRaw(val) + (st[key] === null ? "（自動）" : ""));
+      const mini = (key, val, note) => el("button", { class: "stk-mini" + (st.focus === key ? " active" : ""), type: "button",
+        onclick: () => { st.focus = key; renderStock(); } }, "$" + moneyRaw(val) + (note !== undefined ? note : st[key] == null ? "（自動）" : ""));
       calcBox.append(
         el("div", { class: "stk-line" }, el("span", {}, "成交金額"), el("span", {}, "$" + moneyRaw(n.gross))),
-        el("div", { class: "stk-line" }, el("span", {}, "手續費"), mini("fee", n.fee)));
+        el("div", { class: "stk-line" }, el("span", {}, "手續費"), mini("fee", n.fee, n.net !== null ? "（照淨額算）" : undefined)));
       if (st.mode === "sell") calcBox.append(el("div", { class: "stk-line" }, el("span", {}, "證交稅" + (/^00/.test(st.code) ? "（ETF 0.1%）" : "（0.3%）")), mini("tax", n.tax)));
       calcBox.append(el("div", { class: "stk-line stk-total" },
         el("span", {}, st.mode === "buy" ? findPayment(entry.payment).name + "扣" : "入" + findPayment(entry.payment).name),
-        el("b", {}, "$" + moneyRaw(Math.max(0, n.total)))));
+        mini("net", Math.max(0, n.total), n.net !== null ? "（對帳單）" : "")));
+      calcBox.append(el("p", { class: "hint", style: "margin:2px 0 0;text-align:right" }, n.net !== null
+        ? "照對帳單的淨收付記；手續費自動用差額算"
+        : "跟對帳單不一樣？點上面的金額，直接輸入對帳單上的" + (st.mode === "buy" ? "應付" : "應收") + "金額"));
       if (st.mode === "sell" && h && h.shares > 0 && n.shares > 0) {
         const pl = n.total - h.cost / h.shares * Math.min(n.shares, h.shares);
         calcBox.append(el("div", { class: "stk-line" }, el("span", {}, "這次賺賠（扣掉成本）"), el("b", { class: pl < 0 ? "expense" : "income" }, signed(Math.round(pl)))));
@@ -1968,7 +1978,8 @@
         if (v.replace(".", "").length + k.length > 9) return;
         v += k;
       }
-      st[f] = (f === "fee" || f === "tax") && v === "" ? null : v;
+      st[f] = (f === "fee" || f === "tax" || f === "net") && v === "" ? null : v;
+      if (f === "shares" || f === "price" || f === "fee") st.net = null;   // 改了這些就回到自動算
       stkApply();
       renderStock();
       renderAmount();
