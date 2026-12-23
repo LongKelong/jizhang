@@ -1207,6 +1207,32 @@
       }
       return null;
     }
+    // 總資產頁信用卡底下那一行：這期帳單多少、什麼時候扣（要在那張卡的帳本裡呼叫）
+    function cardStatusText(c) {
+      if (!c || !c.closeDay) return "到「設定 → 帳戶與付款方式」選結帳日，這裡會顯示每期帳單";
+      const md = (d) => Number(d.slice(5, 7)) + "/" + Number(d.slice(8, 10));
+      const t = today();
+      const owedNow = Math.max(0, -(balancesUpTo(t)[c.id] || 0));
+      if (cardReady(c)) {
+        const nb = nextCardBill(c);
+        if (!nb) return "";
+        const from = findPayment(c.payFrom).name;
+        if (nb.amount === null) return md(nb.close) + " 結帳，這期目前刷了 $" + money(owedNow) + "，" + md(nb.due) + " 從" + from + "扣";
+        const rest = Math.max(0, Math.round((owedNow - nb.amount) * 100) / 100);
+        return (nb.amount > 0 ? md(nb.close) + " 結帳 $" + money(nb.amount) + "，" + md(nb.due) + " 從" + from + "扣" : md(nb.close) + " 結帳的已經繳清") +
+          (rest > 0 ? "・之後刷的 $" + money(rest) + " 算下一期" : "");
+      }
+      // 只有結帳日：算上次結帳的帳單，提醒補扣款日和扣款帳戶
+      let mk = monthOf(t);
+      let close = dayIn(mk, c.closeDay);
+      if (close > t) { mk = addMonths(mk, -1); close = dayIn(mk, c.closeDay); }
+      const next = dayIn(addMonths(mk, 1), c.closeDay);
+      const billed = -(balancesUpTo(close)[c.id] || 0);
+      const paid = sumOf(records.filter((r) => r.type === "transfer" && r.to === c.id && r.date > close && r.date <= t));
+      const left = Math.max(0, Math.round((billed - paid) * 100) / 100);
+      return (left > 0 ? md(close) + " 結帳 $" + money(left) + " 還沒繳" : md(close) + " 結帳的已經繳清") +
+        "・下次 " + md(next) + " 結帳。再選扣款日和扣款帳戶，就會自動扣卡費";
+    }
     // 到了扣款日，自動記一筆「銀行 → 信用卡」
     function applyCardPay() {
       const t = today();
@@ -1671,6 +1697,10 @@
                 : el("span", { class: "legend-amt" + (a.bal < 0 ? " expense" : "") }, signed(a.bal))),
             a.pay.id && a.kind !== "debit" ? el("button", { class: "text-btn fix-btn", "aria-label": "對帳：" + a.pay.name,
               onclick: () => { assetFix = open ? "" : key; renderAssets(); } }, open ? "取消" : "對帳") : null));
+        if (a.kind === "card" && (a.pay.closeDay || a.used)) {
+          const txt = withBook(a.book.id, () => cardStatusText(payments.find((x) => x.id === a.pay.id)));
+          if (txt) r.append(el("div", { class: "legend-cmp", style: "text-align:left" }, "🧾 " + txt));
+        }
         if (open) {
           const inp = el("input", { type: "number", inputmode: "decimal", placeholder: a.kind === "card" ? "例如 3000（沒欠填 0）" : "例如 20000",
             "aria-label": a.pay.name + "現在的金額" });
