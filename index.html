@@ -1631,7 +1631,7 @@
           const used = Number(p.initial) || d.records.some((r) => r.payment === p.id || r.to === p.id);
           const linked = !!debitOwner(p, d.payments);
           const k = payKind(p);
-          out.push({ book: b, pay: p, kind: linked ? "debit" : k === "debit" || k === "sub" ? "bank" : k, sub: !!subOwner(p, d.payments), bal: linked ? 0 : bal[p.id] || 0, used: !!used,
+          out.push({ book: b, pay: p, kind: linked ? "debit" : k === "debit" || k === "sub" ? "bank" : k, sub: !!subOwner(p, d.payments), sameAs: p.sameAs || "", bal: linked ? 0 : bal[p.id] || 0, used: !!used,
             spend: linked ? sumOf(d.records.filter((r) => r.type === "expense" && r.payment === p.id && r.date.startsWith(mk))) : 0 });
         }
         if (bal[""]) out.push({ book: b, pay: { id: "", name: "沒指定帳戶", icon: "❔" }, kind: "cash", bal: bal[""], used: true });
@@ -1723,11 +1723,19 @@
         return r;
       };
       const many = books.filter(inTotal).length > 1;
+      // 別的帳本裡「跟某個銀行同一個戶頭」的帳戶（例如股票的交割帳戶 = 國泰），排到那個銀行底下一起合計
+      const keyOf = (a) => a.book.id + "/" + a.pay.id;
+      inc.forEach((c) => {
+        if (!c.sameAs || c.kind !== "bank" || c.sub) return;
+        const host = inc.find((a) => keyOf(a) === c.sameAs && a.kind === "bank" && !a.sub && !a.sameAs);
+        if (host) { c.sub = true; c.linkTo = c.sameAs; }
+      });
       // 信用卡掛在扣款的那個帳戶底下（同一本帳）
       const childrenOf = (a) => {
         if (!a.pay.id || a.sub) return [];
         const pays = a.book.id === currentBook ? payments : readBook(a.book.id).payments;
-        const kids = inc.filter((c) => (c.kind === "card" || c.kind === "debit" || c.sub) && c.book.id === a.book.id && c.pay.payFrom &&
+        const kids = inc.filter((c) => c.linkTo ? c.linkTo === keyOf(a) :
+          (c.kind === "card" || c.kind === "debit" || c.sub) && c.book.id === a.book.id && c.pay.payFrom &&
           (c.sub ? c.pay.payFrom === a.pay.id : topAcct(c.pay.payFrom, pays) === a.pay.id));
         return kids.sort((x, y) => (y.sub ? 1 : 0) - (x.sub ? 1 : 0));
       };
@@ -1744,11 +1752,11 @@
           card.append(row(a, many));
           const kids = k === "card" ? [] : childrenOf(a);
           if (!kids.length) return;
-          kids.forEach((c) => { const r = row(c, false); r.classList.add("acc-child"); card.append(r); });
+          kids.forEach((c) => { const r = row(c, !!c.linkTo); r.classList.add("acc-child"); card.append(r); });
           const cardKids = kids.filter((c) => c.kind === "card");
           const subKids = kids.filter((c) => c.sub);
           const whole = a.bal + sum(subKids);
-          if (subKids.length) card.append(el("div", { class: "bank-left" }, a.pay.name + "合計（含子帳戶） ", el("b", { class: whole < 0 ? "expense" : "" }, signed(whole))));
+          if (subKids.length) card.append(el("div", { class: "bank-left" }, a.pay.name + "合計（含" + (subKids.length === 1 ? subKids[0].pay.name : "子帳戶") + "） ", el("b", { class: whole < 0 ? "expense" : "" }, signed(whole))));
           if (!cardKids.length) return;
           const left = whole + sum(cardKids);
           card.append(el("div", { class: "bank-left" }, a.pay.name + " 扣完卡費剩 ", el("b", { class: left < 0 ? "expense" : "" }, signed(left))));
@@ -3317,6 +3325,18 @@
         const banks = payments.filter((x) => x.id !== p.id && payKind(x) === "bank");
         row.append(selectOf([["", "屬於哪個銀行"]].concat(banks.map((b) => [b.id, "屬於" + b.name])), p.payFrom || "", (v) => { p.payFrom = v; done(); }));
         if (!subOwner(p)) row.append(el("span", { class: "hint", style: "margin:0" }, "選好屬於哪個銀行，就會排在它底下一起算合計"));
+      }
+      if (payKind(p) === "bank" && p.kind !== "sub" && books.length > 1) {
+        const opts = [];
+        for (const b of books) {
+          if (b.id === currentBook) continue;
+          readBook(b.id).payments.filter((x) => payKind(x) === "bank" && x.kind !== "sub" && !x.sameAs)
+            .forEach((x) => opts.push([b.id + "/" + x.id, "和" + b.icon + b.name + "的" + x.name + "同一個戶頭"]));
+        }
+        if (opts.length || p.sameAs) {
+          row.append(selectOf([["", "自己一個戶頭"]].concat(opts), p.sameAs || "", (v) => { if (v) p.sameAs = v; else delete p.sameAs; done(); }));
+          if (p.sameAs) row.append(el("span", { class: "hint", style: "margin:0" }, "總資產會把它排在那個銀行底下，多一行合計，對得上存摺"));
+        }
       }
       if (p.kind === "debit") {
         const banks = payments.filter((x) => x.id !== p.id && x.kind !== "debit" && payKind(x) !== "card");
