@@ -1704,20 +1704,38 @@
         if (open) {
           const inp = el("input", { type: "number", inputmode: "decimal", placeholder: a.kind === "card" ? "例如 3000（沒欠填 0）" : "例如 20000",
             "aria-label": a.pay.name + "現在的金額" });
+          // 跟別本帳同一個戶頭：交割帳戶對帳時，差額從那個銀行撥過來（合計不變）；銀行對帳時填存摺上的合計
+          const host = a.linkTo ? inc.find((h) => keyOf(h) === a.linkTo) : null;
+          const links = a.linkTo ? [] : inc.filter((c) => c.linkTo && c.linkTo === keyOf(a));
+          const linkSum = sum(links);
           const save = () => {
             if (inp.value.trim() === "" || !Number.isFinite(Number(inp.value))) { inp.focus(); return; }
             let target = Math.round(Number(inp.value) * 100) / 100;
             if (a.kind === "card") target = -Math.abs(target); // 卡片填欠多少，存成負數
-            setBalanceNow(a.book.id, a.pay.id, target - a.bal);
+            if (host) {
+              const diff = target - a.bal;
+              setBalanceNow(a.book.id, a.pay.id, diff);
+              setBalanceNow(host.book.id, host.pay.id, -diff);
+              toast(a.pay.name + " 已改成 $" + money(target) + "，" + host.pay.name + "合計不變");
+            } else if (links.length) {
+              setBalanceNow(a.book.id, a.pay.id, target - (a.bal + linkSum));
+              toast(a.pay.name + "合計已對好：$" + money(target));
+            } else {
+              setBalanceNow(a.book.id, a.pay.id, target - a.bal);
+              toast(a.pay.name + " 已對好：$" + money(target));
+            }
             assetFix = "";
-            toast(a.pay.name + " 已對好：$" + money(target));
             renderAll();
           };
           inp.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
           r.append(el("div", { class: "fix-box" },
-            el("span", { class: "label" }, a.pay.name + "現在" + (a.kind === "card" ? "還欠多少？（直接填數字）" : "有多少錢？")),
+            el("span", { class: "label" }, host ? a.pay.name + "要算多少錢？" : links.length ? a.pay.name + "存摺上現在有多少錢？" :
+              a.pay.name + "現在" + (a.kind === "card" ? "還欠多少？（直接填數字）" : "有多少錢？")),
             el("div", { class: "fix-row" }, inp, el("button", { class: "small-btn", onclick: save }, "儲存")),
-            el("p", { class: "hint", style: "margin:4px 0 0" }, "照存摺或網銀上現在的數字填，之前記的紀錄都不會動。")));
+            el("p", { class: "hint", style: "margin:4px 0 0" }, host
+              ? "它和" + host.pay.name + "是同一個戶頭：多的錢會從" + host.pay.name + "撥過來，「" + host.pay.name + "合計」和總資產都不會變。"
+              : links.length ? "填存摺上的總數就好，會自動調整" + a.pay.name + "，讓「" + a.pay.name + "合計」等於存摺。"
+              : "照存摺或網銀上現在的數字填，之前記的紀錄都不會動。")));
           setTimeout(() => inp.focus(), 0);
         }
         return r;
